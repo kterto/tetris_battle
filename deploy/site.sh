@@ -19,7 +19,5 @@ cat > "$out/_headers" <<END
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; connect-src 'self' $socket; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Cache-Control: no-cache
-/client.wasm
-  Content-Type: application/wasm
 END
 echo "$out is ready, and plays on $server"

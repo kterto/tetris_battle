@@ -21,7 +21,7 @@ const LAST_SECONDS = 10, GO_TICKS = 45;
 const SERVER = document.querySelector("meta[name=game-server]").content || location.origin;
 
 const $ = (id) => document.getElementById(id);
-const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
+const { instance } = await WebAssembly.instantiate(await (await fetch("/client.wasm")).arrayBuffer());
 const wasm = instance.exports;
 wasm.__wasm_call_ctors?.();
 let session = wasm.client_new();
