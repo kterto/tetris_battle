@@ -2,18 +2,18 @@
 namespace client
 
 /// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our board, their board, the match.
-pub const VIEW_LEN: u64 = 448
+pub const VIEW_LEN: u64 = 450
 pub const OURS: u64 = 18
 pub const THEIRS: u64 = 229
 pub const MATCH: u64 = 440
-/// Inside the match: game, seconds on the clock, our game wins, the friend's, result (1 won, 2 lost, 3 tied),
-/// reason (1 five KOs, 2 more KOs, 3 more lines), who wants a rematch (1 us, 2 the friend, 3 both).
+/// Inside the match: game number, seconds on the clock, games we won, games the friend won, result (1 won, 2 lost, 3 tied),
+/// reason (1 three KOs, 2 more KOs, 3 more lines), who wants another game (1 us, 2 the friend, 3 both).
 pub const GAME: u64 = 0
 pub const CLOCK: u64 = 1
 pub const WINS: u64 = 3
-pub const RESULT: u64 = 5
-pub const REASON: u64 = 6
-pub const REMATCH: u64 = 7
+pub const RESULT: u64 = 7
+pub const REASON: u64 = 8
+pub const REMATCH: u64 = 9
 /// Inside a board: in a KO, held, five next pieces, garbage waiting, lines sent, KOs scored, 200 cells.
 pub const HELD: u64 = 1
 pub const NEXT: u64 = 2
@@ -110,7 +110,6 @@ pub fn view(s: Session) -> std.bytes.Bytes {
         .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
         .PeerLeft => (5, 0)
         .GameOver => (6, 0)
-        .MatchOver => (7, 0)
     }
     out.push_byte(phase)
     out.push_byte(refusal)
@@ -119,7 +118,7 @@ pub fn view(s: Session) -> std.bytes.Bytes {
     for seat in 0..2u64 { out.push_u32_le(if s.boards.get_view(seat) is .Some(b) { b.tick } else { 0 }) }
     for i in 0..protocol.CODE_LEN { out.push_byte(if i < s.code.len() { s.code.byte(i) } else { ' ' }) }
     for side in 0..2u64 {
-        if s.shown(side) is .Some(b) && s.shown(1 - side) is .Some(other) {
+        if s.boards.get_view(side) is .Some(b) && s.boards.get_view(1 - side) is .Some(other) {
             let score = if s.result is .Some(r) { r.scores[side] } else { core.Score { kos: other.kos, sent: b.sent } }
             put_board(mut out, b, score, side == 0)
         } else {
@@ -131,13 +130,11 @@ pub fn view(s: Session) -> std.bytes.Bytes {
 }
 
 priv fn put_match(mut out: std.bytes.Bytes, s: Session) {
-    // While a result shows, its game is still the current one.
-    let counted = s.result is .Some(r) && r.outcome != .Tied
-    out.push_byte(s.wins[0] + s.wins[1] + (if counted { 0 } else { 1 }))
-    let played = if s.shown(0) is .Some(b) { b.tick } else { 0 }
+    out.push_byte(s.game)
+    let played = if s.boards.get_view(0) is .Some(b) { b.tick } else { 0 }
     let left = s.limit - std.num.min(played, s.limit)
     out.push_u16_le(((left + core.TICKS_PER_SECOND - 1) / core.TICKS_PER_SECOND).to_u16())
-    for n in s.wins { out.push_byte(n) }
+    for n in s.wins { out.push_u16_le(n) }
     let (result, reason): (u8, u8) = if s.result is .Some(r) {
         (match r.outcome { .Won => 1, .Lost => 2, .Tied => 3 }, reason_for(r))
     } else { (0, 0) }

@@ -3,10 +3,7 @@ namespace core
 
 /// Two minutes.
 pub const GAME_TICKS: u32 = 7200
-pub const KOS_TO_WIN: u32 = 5
-pub const ROUNDS_TO_WIN: u8 = 2
-/// How long a game's result shows before the next countdown.
-pub const RESULT_TICKS: u32 = 240
+pub const KOS_TO_WIN: u32 = 3
 
 @derive(Copy, Eq, Show)
 pub struct Score {

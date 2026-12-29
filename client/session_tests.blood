@@ -213,7 +213,7 @@ test "losing the keyboard lets go of every key" {
 
 priv fn deal(game: u8) -> protocol.Deal { protocol.Deal { game, first: 33, second: 44 } }
 
-priv const FINAL: [core.Score; 2] = [core.Score { kos: 5, sent: 9 }, core.Score { kos: 1, sent: 2 }]
+priv const FINAL: [core.Score; 2] = [core.Score { kos: 3, sent: 9 }, core.Score { kos: 1, sent: 2 }]
 
 test "the game stops at the limit, while empty reports go on" {
     let s = Session.new()
@@ -237,84 +237,62 @@ test "the game stops at the limit, while empty reports go on" {
     assert last == 60 && extra >= 1 && extra < 10
 }
 
-test "a result shows for four seconds with the old boards, then the next countdown starts" {
-    let s = playing(1)
+test "a result stays with the finished boards until both want another game" {
+    let s = playing(0)
     s.press(.HardDrop)
     let old = s.boards[0].clone()
-    s.receive(.GameOver { winner: .Some(1), scores: FINAL, next: .Some(deal(2)) })
-    assert s.phase == .GameOver && s.wins == [1, 0]
-    assert s.shown(0) is .Some(b) && b == old
-    assert s.boards[0] == core.Board.new(44) && s.boards[1] == core.Board.new(33)
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
     s.press(.HardDrop)
-    s.run(4 * SECOND - 20_000)
-    assert s.phase == .GameOver
-    s.run(20_000)
-    assert s.phase == .Countdown && s.countdown == 180
-    assert s.shown(0) is .Some(b) && b == core.Board.new(44)
-    s.run(3 * SECOND)
-    assert s.phase == .Playing && s.boards[0].tick == 0
+    s.run(60 * SECOND)
+    assert s.phase == .GameOver && s.boards[0] == old
+    while s.next_out().is_some() {}
+    s.ask_rematch()
+    s.ask_rematch()
+    assert s.asked && s.next_out() == .Some(.Rematch) && s.next_out() == .None
+    s.receive(.RematchAsked)
+    assert s.friend_asked
+    s.receive(.Start { ticks: 7_200, deal: deal(2) })
+    assert s.phase == .Countdown && s.countdown == 180 && s.result.is_none() && !s.asked && !s.friend_asked
+    assert s.boards[0] == core.Board.new(33) && s.boards[1] == core.Board.new(44)
+    s.run(4 * SECOND)
+    assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.upto == 3
+}
+
+test "the match counts the games each player won, without an end" {
+    let s = playing(1)
+    for (winner, want) in [(Option.Some(1u8), [1u16, 0u16]), (.Some(0), [1, 1]), (.None, [1, 1]), (.Some(1), [2, 1]), (.Some(1), [3, 1])] {
+        s.receive(.GameOver { winner, scores: FINAL })
+        assert s.phase == .GameOver && s.wins == want
+        s.receive(.Start { ticks: 7_200, deal: deal(2) })
+        assert s.phase == .Countdown && s.wins == want
+    }
 }
 
 test "the result is told from our side" {
     for seat in 0..2u8 {
         let s = playing(seat)
-        s.receive(.GameOver { winner: .Some(0), scores: FINAL, next: .Some(deal(2)) })
+        s.receive(.GameOver { winner: .Some(0), scores: FINAL })
         assert s.result is .Some(r) && r.outcome == (if seat == 0 { Outcome.Won } else { Outcome.Lost })
         assert s.result is .Some(r) && r.scores[seat.to_u64()] == FINAL[0]
         assert s.wins[seat.to_u64()] == 1 && s.wins[1 - seat.to_u64()] == 0
     }
     let s = playing(0)
-    s.receive(.GameOver { winner: .None, scores: FINAL, next: .Some(deal(2)) })
+    s.receive(.GameOver { winner: .None, scores: FINAL })
     assert s.result is .Some(r) && r.outcome == .Tied
     assert s.wins == [0, 0]
-}
-
-test "the friend's first moves of a new game can arrive during our result" {
-    let a = playing(0)
-    let b = playing(1)
-    for m in [protocol.FromServer.GameOver { winner: .Some(0), scores: FINAL, next: .Some(deal(2)) }] {
-        a.receive(m)
-        b.receive(m)
-    }
-    while b.next_out().is_some() {}
-    b.run(8 * SECOND)
-    assert relay(mut b, mut a) > 0
-    assert a.phase == .GameOver && !a.broken && a.boards[1].tick == 60
 }
 
 test "reports from the game before do not touch the new boards" {
     let a = playing(0)
     let b = playing(1)
     b.run(SECOND)
-    a.receive(.GameOver { winner: .Some(0), scores: FINAL, next: .Some(deal(2)) })
+    a.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    a.receive(.Start { ticks: 7_200, deal: deal(2) })
     let _ = relay(mut b, mut a)
     assert !a.broken && a.boards[1].tick == 0
 }
 
-test "the match ends after the last game, and a rematch starts from zero" {
-    let s = playing(0)
-    s.receive(.GameOver { winner: .Some(0), scores: FINAL, next: .Some(deal(2)) })
-    s.run(7 * SECOND)
-    s.receive(.GameOver { winner: .Some(0), scores: FINAL, next: .None })
-    assert s.phase == .MatchOver && s.wins == [2, 0] && s.shown(1).is_some()
-    s.run(60 * SECOND)
-    assert s.phase == .MatchOver
-    while s.next_out().is_some() {}
-    assert !s.asked && !s.friend_asked
-    s.ask_rematch()
-    s.ask_rematch()
-    assert s.asked && s.next_out() == .Some(.Rematch) && s.next_out() == .None
-    s.receive(.RematchAsked)
-    assert s.friend_asked
-    s.receive(.Start { ticks: 7_200, deal: deal(3) })
-    assert s.phase == .Countdown && s.wins == [0, 0] && s.result.is_none() && !s.asked && !s.friend_asked
-    s.run(3 * SECOND)
-    s.press(.Left)
-    s.run(SECOND)
-    assert s.next_out() is .Some(.Played(log)) && log.game == 3
-}
-
-test "a rematch can only be asked for after a match" {
+test "a rematch can only be asked for after a game" {
     let s = playing(0)
     s.ask_rematch()
     assert !s.asked && s.next_out().is_none()

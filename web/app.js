@@ -1,5 +1,5 @@
 // Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
-const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover", "matchover"];
+const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
   "The game stopped because one player was out of contact for 10 seconds."];
 const KEYS = {
@@ -9,11 +9,11 @@ const KEYS = {
 const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b", "#8d959c", "#8d959c"];
 const BOMB = 9, METER_LINES = 20;
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 229, MATCH = 440, VIEW = 448, BUFFER = 4096;
+const CODE = 12, OURS = 18, THEIRS = 229, MATCH = 440, VIEW = 450, BUFFER = 4096;
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, CELLS = 11, GHOST = 10;
 
 // Inside the match part of the view.
-const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 4, RESULT = 5, REASON = 6, REMATCH = 7;
+const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
 const LAST_SECONDS = 10, GO_TICKS = 45;
 
 const $ = (id) => document.getElementById(id);
@@ -153,24 +153,16 @@ function playingStatus(view) {
   return view[THEIRS + KNOCKED] ? "KO! You knocked out your friend." : "";
 }
 
-function paintWins(id, wins, who) {
-  if (!changed(id, [wins])) return;
-  $(id).replaceChildren(...[0, 1].map((n) => Object.assign(document.createElement("i"), { className: n < wins ? "won" : "" })));
-  $(id).setAttribute("aria-label", `${who} won ${wins} of 2 games`);
-}
-
 /** What the banner says as [headline, detail], or nothing. */
 function bannerText(phase, view, match, ourTick) {
   if (phase === "countdown") return [String(view[2]), `Game ${match[GAME]}`];
   if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
-  if (phase !== "gameover" && phase !== "matchover") return;
+  if (phase !== "gameover") return;
   const lines = (at) => view[at + SENT] + 256 * view[at + SENT + 1];
-  const reason = ["Same KOs and same lines. This game is played again.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
+  const reason = ["Same KOs and same lines. Nobody scores.", "3 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
   const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${lines(OURS)} to ${lines(THEIRS)}`;
-  const headline = phase === "matchover"
-    ? ["", "You win the match!", "You lose the match"][match[RESULT]]
-    : ["", `You win game ${match[GAME]}`, `You lose game ${match[GAME]}`, "It's a tie"][match[RESULT]];
-  const rematch = phase === "matchover" ? ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]] : "";
+  const headline = ["", "You win!", "You lose", "It's a tie"][match[RESULT]];
+  const rematch = ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]];
   return [headline, `${reason}\n${score}${rematch}`];
 }
 
@@ -179,15 +171,15 @@ function paintMatch(phase, view, ourTick) {
   const seconds = match[CLOCK] + 256 * match[CLOCK + 1];
   write("clock", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
   $("clock").classList.toggle("short", seconds <= LAST_SECONDS);
-  paintWins("our-wins", match[OUR_WINS], "You");
-  paintWins("their-wins", match[THEIR_WINS], "Your friend");
+  write("our-wins", match[OUR_WINS] + 256 * match[OUR_WINS + 1]);
+  write("their-wins", match[THEIR_WINS] + 256 * match[THEIR_WINS + 1]);
   const text = bannerText(phase, view, match, ourTick);
   $("banner").hidden = !text;
   if (text) {
     write("headline", text[0]);
     write("detail", text[1]);
   }
-  $("rematch").hidden = phase !== "matchover" || (match[REMATCH] & 1) === 1;
+  $("rematch").hidden = phase !== "gameover" || (match[REMATCH] & 1) === 1;
   return text;
 }
 
@@ -197,7 +189,7 @@ function show() {
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
   const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
-  const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "matchover" || phase === "left";
+  const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
   $("game").hidden = !started;
@@ -216,7 +208,6 @@ function show() {
     countdown: String(view[2]),
     playing: playingStatus(view),
     gameover: banner?.[0],
-    matchover: banner?.[0],
     refused: REFUSALS[view[1]],
     left: "Your friend left the game.",
   }[phase];

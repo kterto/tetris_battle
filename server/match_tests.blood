@@ -28,14 +28,6 @@ priv fn step(mut t: Table, seat: u64, upto: u32, drop_at: [u32]) -> Vec<Letter> 
     let out = t.lobby.receive(seat + 1, protocol.FromClient.Played(move log).encode(), Fresh { now_ms: t.now_ms, code: 5, first: 33, second: 44 })
     for letter in out {
         if letter.message is .Attacked(lines) { t.hits[letter.to - 1].push(lines) }
-        if letter.message is .GameOver { winner: _, scores: _, next } {
-            if letter.to == 1 && next is .Some(deal) {
-                t.boards = [core.Board.new(deal.first), core.Board.new(deal.second)]
-                t.hits = [[], []]
-                t.game = deal.game
-                t.now_ms += 7_000
-            }
-        }
     }
     out
 }
@@ -62,16 +54,11 @@ priv fn lose(mut t: Table, seat: u64) -> Vec<Letter> {
     []
 }
 
-test "the fifth KO ends the game, tells both players the same, and deals the next one" {
+test "the third KO ends the game and tells both players the same" {
     let t = seat_two(7_200)
     let got = lose(mut t, 0)
-    assert got.len() == 3 && got[1].to == 1 && got[2].to == 2 && got[1].message == got[2].message
-    let want: protocol.FromServer = .GameOver {
-        winner: .Some(1)
-        scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos: 5, sent: 0 }]
-        next: .Some(protocol.Deal { game: 2, first: 33, second: 44 })
-    }
-    assert got[1].message == want
+    let over: protocol.FromServer = .GameOver { winner: .Some(1), scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos: 3, sent: 0 }] }
+    assert got[1..] == [Letter { to: 1, message: over.clone() }, Letter { to: 2, message: over.clone() }]
 }
 
 test "time up waits for both players, then compares KOs" {
@@ -85,24 +72,12 @@ test "time up waits for both players, then compares KOs" {
     assert wins(step(mut t, 0, 600, []), 0)
 }
 
-test "a tie is played again and nobody scores" {
+test "an exact tie ends the game without a winner" {
     let t = seat_two(600)
     t.now_ms = 13_000
     let _ = step(mut t, 1, 600, [])
     let got = step(mut t, 0, 600, [])
-    assert result(got) is .Some(m) && m is .GameOver { winner: .None, scores: _, next: .Some(deal) } && deal.game == 2
-    // It still takes two more wins.
-    let _ = lose(mut t, 1)
-    let last = lose(mut t, 1)
-    assert result(last) is .Some(m) && m is .GameOver { winner: .Some(0), scores: _, next: .None }
-}
-
-test "two games win the match, also when the other player took one" {
-    let t = seat_two(7_200)
-    assert wins(lose(mut t, 0), 1)
-    assert wins(lose(mut t, 1), 0)
-    let got = lose(mut t, 0)
-    assert result(got) is .Some(m) && m is .GameOver { winner: .Some(1), scores: _, next: .None }
+    assert result(got) is .Some(m) && m is .GameOver { winner: .None, scores: _ }
 }
 
 test "nobody plays past the limit" {
@@ -126,64 +101,79 @@ test "a player who has finished can wait for a slow friend, but not for ever" {
     assert step(mut b, 1, 600, [])[0].message == .Refused(.TooLate)
 }
 
+priv fn ask(mut t: Table, who: u64) -> Vec<Letter> {
+    t.lobby.receive(who, protocol.FromClient.Rematch.encode(), Fresh { now_ms: t.now_ms, code: 5, first: 55, second: 66 })
+}
+
+/// Both players ask for another game, and its countdown passes.
+priv fn play_again(mut t: Table) -> Vec<Letter> {
+    let _ = ask(mut t, 1)
+    let got = ask(mut t, 2)
+    t.boards = [core.Board.new(55), core.Board.new(66)]
+    t.hits = [[], []]
+    t.game += 1
+    t.now_ms += 3_000
+    got
+}
+
+test "another game starts when both players ask, however many there were" {
+    let t = seat_two(7_200)
+    assert ask(mut t, 1).len() == 0
+    for game in 2..6u8 {
+        let loser: u64 = if game == 3 { 1 } else { 0 }
+        assert wins(lose(mut t, loser), (1 - loser).to_u8())
+        assert ask(mut t, 1) == [Letter { to: 2, message: .RematchAsked }]
+        assert ask(mut t, 1).len() == 0
+        let deal = protocol.Deal { game, first: 55, second: 66 }
+        assert play_again(mut t) == [
+            Letter { to: 1, message: .Start { ticks: 7_200, deal } },
+            Letter { to: 2, message: .Start { ticks: 7_200, deal } },
+        ]
+        assert ask(mut t, 2).len() == 0
+    }
+}
+
+test "another game can follow a tie" {
+    let t = seat_two(600)
+    t.now_ms = 13_000
+    let _ = step(mut t, 1, 600, [])
+    let _ = step(mut t, 0, 600, [])
+    assert play_again(mut t).len() == 2
+    assert step(mut t, 0, 0, []).len() == 1
+}
+
 test "reports from the game before are ignored" {
     let t = seat_two(7_200)
     let _ = lose(mut t, 0)
+    let _ = play_again(mut t)
     t.game = 1
     assert step(mut t, 1, 0, []).len() == 0
     t.game = 2
     assert step(mut t, 1, 0, []).len() == 1
 }
 
-test "the next game starts after the result and a countdown" {
+test "another game starts with a countdown" {
     let t = seat_two(7_200)
     let _ = lose(mut t, 0)
+    let _ = play_again(mut t)
     t.now_ms -= 1_000
     assert step(mut t, 0, 3, [])[0].message == .Refused(.BadMessage)
 }
 
-priv fn ask(mut t: Table, who: u64) -> Vec<Letter> {
-    t.lobby.receive(who, protocol.FromClient.Rematch.encode(), Fresh { now_ms: t.now_ms, code: 5, first: 55, second: 66 })
-}
-
-test "a rematch starts from zero when both players ask" {
+test "nothing can be played between games, and leaving still tells the friend" {
     let t = seat_two(7_200)
-    assert ask(mut t, 1).len() == 0
-    let _ = lose(mut t, 0)
-    assert ask(mut t, 1).len() == 0
-    let _ = lose(mut t, 0)
-    assert ask(mut t, 1) == [Letter { to: 2, message: .RematchAsked }]
-    assert ask(mut t, 1).len() == 0
-    let deal = protocol.Deal { game: 3, first: 55, second: 66 }
-    assert ask(mut t, 2) == [
-        Letter { to: 1, message: .Start { ticks: 7_200, deal } },
-        Letter { to: 2, message: .Start { ticks: 7_200, deal } },
-    ]
-    assert ask(mut t, 2).len() == 0
-    t.boards = [core.Board.new(55), core.Board.new(66)]
-    t.hits = [[], []]
-    t.game = 3
-    t.now_ms += 3_000
-    assert wins(lose(mut t, 0), 1)
-    assert result(lose(mut t, 0)) is .Some(m) && m is .GameOver { winner: .Some(1), scores: _, next: .None }
-}
-
-test "nothing can be played once the match is over" {
-    let t = seat_two(7_200)
-    let _ = lose(mut t, 0)
     let _ = lose(mut t, 0)
     assert step(mut t, 1, t.boards[1].tick, []).len() == 0
     assert t.lobby.leave(1) == [Letter { to: 2, message: .PeerLeft }]
 }
 
-test "random matches always finish, with the winner the scores name" {
+test "random games always finish, with the winner the scores name" {
     let ties: u64 = 0
     let by_time: u64 = 0
     let by_kos: u64 = 0
     for seed in 0..60u64 {
         let r = seed * 7919 + 1
         let t = seat_two(600)
-        let tally: [u64; 2] = [0, 0]
         let done = false
         for _ in 0..4_000u64 {
             let seat = scatter(mut r) % 2
@@ -199,16 +189,13 @@ test "random matches always finish, with the winner the scores name" {
             let got = step(mut t, seat, upto, drops)
             assert got.len() > 0
             assert !(got[0].message is .Refused(_))
-            if result(got) is .Some(m) && m is .GameOver { winner, scores, next } {
+            if result(got) is .Some(m) && m is .GameOver { winner, scores } {
                 assert winner == core.winner(scores)
                 assert scores[0].sent >= before[0].sent && scores[1].sent >= before[1].sent
-                if winner is .Some(w) { tally[w.to_u64()] += 1 } else { ties += 1 }
-                if scores[0].kos == 5 || scores[1].kos == 5 { by_kos += 1 } else { by_time += 1 }
-                assert next.is_none() == (tally[0] == 2 || tally[1] == 2)
-                if next.is_none() {
-                    done = true
-                    break
-                }
+                if winner.is_none() { ties += 1 }
+                if scores[0].kos == 3 || scores[1].kos == 3 { by_kos += 1 } else { by_time += 1 }
+                done = true
+                break
             }
         }
         assert done

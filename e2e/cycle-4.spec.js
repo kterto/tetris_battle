@@ -2,7 +2,11 @@ import { test, expect, body, bothPlaying, playing, play, ADA_FOUR } from "./game
 
 const phase = (page, name, timeout = 20_000) => expect(body(page)).toHaveAttribute("data-phase", name, { timeout });
 const headline = (page) => page.locator("#headline");
-const wins = (page, side) => page.locator(`#${side}-wins .won`);
+/** Games won, ours first, on this page. */
+const tally = async (page, ours, theirs) => {
+  await expect(page.locator("#our-wins")).toHaveText(String(ours));
+  await expect(page.locator("#their-wins")).toHaveText(String(theirs));
+};
 const seconds = async (page) => { const [m, s] = (await page.locator("#clock").innerText()).split(":"); return m * 60 + Number(s); };
 const shot = (page, name) => page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 
@@ -16,6 +20,11 @@ async function sameResult(ada, bob) {
   for (const page of [ada, bob]) await expect(body(page)).toHaveAttribute("data-broken", "0");
 }
 
+async function playAgain(ada, bob) {
+  for (const page of [bob, ada]) await page.getByRole("button", { name: "Play again" }).click();
+  await Promise.all([playing(ada), playing(bob)]);
+}
+
 /** Drops pieces in the middle until the game is decided. */
 async function giveUp(page) {
   while ((await body(page).getAttribute("data-phase")) === "playing") await page.keyboard.press("Space");
@@ -24,48 +33,47 @@ async function giveUp(page) {
 test.describe("with two-minute games", () => {
   test.use({ baseURL: "http://127.0.0.1:8123" });
 
-  test("5 KOs win a game, two games win the match, and a rematch starts from zero", async ({ visit }) => {
+  test("3 KOs end a game before time, and the match counts games won", async ({ visit }) => {
     test.setTimeout(90_000);
     const { ada, bob } = await bothPlaying(visit);
     await expect(headline(ada)).toHaveText("GO!");
     await expect(ada.locator("#banner")).toBeHidden();
-    expect(await seconds(ada)).toBeGreaterThan(100);
+    await Promise.all([tally(ada, 0, 0), tally(bob, 0, 0)]);
 
     await giveUp(bob);
     await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
-    await expect(headline(ada)).toHaveText("You win game 1");
-    await expect(headline(bob)).toHaveText("You lose game 1");
-    await expect(ada.locator("#detail")).toContainText("5 KOs!");
+    await expect(headline(ada)).toHaveText("You win!");
+    await expect(headline(bob)).toHaveText("You lose");
+    await expect(ada.locator("#detail")).toContainText("3 KOs!\nKOs 3 to 0");
+    expect(await seconds(ada)).toBeGreaterThan(60);
     await sameResult(ada, bob);
-    await Promise.all([shot(ada, "ada-wins-game"), shot(bob, "bob-loses-game")]);
-
-    await Promise.all([phase(ada, "countdown"), phase(bob, "countdown")]);
-    await expect(ada.locator("#detail")).toHaveText("Game 2");
-    await expect(wins(ada, "our")).toHaveCount(1);
-    await expect(wins(bob, "their")).toHaveCount(1);
-    await expect(ada.locator("#our-kos")).toHaveText("0");
-    await shot(ada, "ada-game-2");
-    await Promise.all([playing(ada), playing(bob)]);
-
-    await giveUp(bob);
-    await Promise.all([phase(ada, "matchover"), phase(bob, "matchover")]);
-    await expect(headline(ada)).toHaveText("You win the match!");
-    await expect(headline(bob)).toHaveText("You lose the match");
-    await expect(wins(ada, "our")).toHaveCount(2);
-    await sameResult(ada, bob);
+    await Promise.all([tally(ada, 1, 0), tally(bob, 0, 1)]);
+    await Promise.all([shot(ada, "ada-wins"), shot(bob, "bob-loses")]);
 
     await bob.getByRole("button", { name: "Play again" }).click();
     await expect(bob.locator("#detail")).toContainText("Waiting for your friend to accept");
     await expect(ada.locator("#detail")).toContainText("Your friend wants to play again!");
-    await Promise.all([shot(ada, "ada-wins-match"), shot(bob, "bob-loses-match")]);
+    await shot(ada, "bob-asks-again");
     await ada.getByRole("button", { name: "Play again" }).click();
     await Promise.all([phase(ada, "countdown"), phase(bob, "countdown")]);
     for (const page of [ada, bob]) {
-      await expect(page.locator("#detail")).toHaveText("Game 1");
-      await expect(page.locator(".wins .won")).toHaveCount(0);
+      await expect(page.locator("#detail")).toHaveText("Game 2");
       await expect(page.locator("#clock")).toHaveText("2:00");
+      await expect(page.locator("#our-kos")).toHaveText("0");
     }
     await Promise.all([playing(ada), playing(bob)]);
+
+    await giveUp(ada);
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await Promise.all([tally(ada, 1, 1), tally(bob, 1, 1)]);
+    await playAgain(ada, bob);
+    await giveUp(bob);
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await Promise.all([tally(ada, 2, 1), tally(bob, 1, 2)]);
+    await sameResult(ada, bob);
+    await shot(ada, "after-three-games");
+    await playAgain(ada, bob);
+    await Promise.all([tally(ada, 2, 1), tally(bob, 1, 2)]);
   });
 
   test("leaving during a match tells the friend", async ({ visit }) => {
@@ -79,7 +87,7 @@ test.describe("with two-minute games", () => {
 test.describe("with twelve-second games", () => {
   test.use({ baseURL: "http://127.0.0.1:8125" });
 
-  test("time up: more lines sent wins, and an exact tie is played again", async ({ visit }) => {
+  test("time up: more lines sent wins, and an exact tie counts for nobody", async ({ visit }) => {
     test.setTimeout(90_000);
     const { ada, bob } = await bothPlaying(visit);
     // Nobody does anything in game 1.
@@ -87,15 +95,13 @@ test.describe("with twelve-second games", () => {
     for (const page of [ada, bob]) await expect(headline(page)).toHaveText("It's a tie");
     await sameResult(ada, bob);
     await shot(ada, "tie");
-    await phase(ada, "countdown");
-    await expect(ada.locator("#detail")).toHaveText("Game 1");
-    await expect(ada.locator(".wins .won")).toHaveCount(0);
+    await Promise.all([tally(ada, 0, 0), tally(bob, 0, 0)]);
 
-    await Promise.all([playing(ada), playing(bob)]);
+    await playAgain(ada, bob);
     await play(ada, ADA_FOUR);
     await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
-    await expect(headline(ada)).toHaveText("You win game 1");
-    await expect(headline(bob)).toHaveText("You lose game 1");
+    await expect(headline(ada)).toHaveText("You win!");
+    await expect(headline(bob)).toHaveText("You lose");
     await expect(ada.locator("#detail")).toContainText("Same KOs, more lines sent\nKOs 0 to 0, lines sent 4 to 0");
     await sameResult(ada, bob);
   });
@@ -108,9 +114,9 @@ test.describe("with twelve-second games", () => {
     // Ada tops out once by herself.
     while ((await ada.locator("#their-kos").innerText()) === "0") await play(ada, "0:3");
     await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
-    await expect(headline(bob)).toHaveText("You win game 1");
+    await expect(headline(bob)).toHaveText("You win!");
     await expect(bob.locator("#detail")).toContainText("More KOs\nKOs 1 to 0, lines sent 0 to 4");
-    await expect(headline(ada)).toHaveText("You lose game 1");
+    await expect(headline(ada)).toHaveText("You lose");
     await sameResult(ada, bob);
   });
 
@@ -122,7 +128,7 @@ test.describe("with twelve-second games", () => {
     await play(ada, ADA_FOUR);
     await expect(ada.locator("#status")).toHaveText("Time! Waiting for your friend to finish…", { timeout: 10_000 });
     await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
-    await expect(headline(ada)).toHaveText("You win game 1");
+    await expect(headline(ada)).toHaveText("You win!");
     await sameResult(ada, bob);
   });
 });

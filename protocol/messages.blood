@@ -25,7 +25,7 @@ pub enum FromClient {
     Create
     Join(str)
     Played(Log)
-    /// Asks to play the whole match again.
+    /// Asks for another game.
     Rematch
 }
 
@@ -44,11 +44,11 @@ pub enum Refusal { UnknownRoom, RoomFull, BadMessage, TooLate }
 pub enum FromServer {
     Seated { seat: u8, code: str }
     Refused(Refusal)
-    /// A match begins. A game lasts `ticks`.
+    /// A game begins, and lasts at most `ticks`.
     Start { ticks: u32, deal: Deal }
-    /// Scores are in seat order. With no next game, the match is over.
-    GameOver { winner: Option<u8>, scores: [core.Score; 2], next: Option<Deal> }
-    /// The other player wants a rematch.
+    /// Scores are in seat order. No winner means a tie.
+    GameOver { winner: Option<u8>, scores: [core.Score; 2] }
+    /// The other player wants another game.
     RematchAsked
     PeerPlayed(Log)
     PeerLeft
@@ -103,15 +103,13 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
             out.push_u32_le(ticks)
             put_deal(mut out, deal)
         }
-        .GameOver { winner, scores, next } => {
+        .GameOver { winner, scores } => {
             out.push_byte(7)
             out.push_byte(winner ?? NOBODY)
             for s in scores {
                 out.push_byte(s.kos.to_u8())
                 out.push_u16_le(std.num.min(s.sent, 65535).to_u16())
             }
-            out.push_byte(if next.is_some() { 1 } else { 0 })
-            if next is .Some(deal) { put_deal(mut out, deal) }
         }
         .RematchAsked => out.push_byte(8)
         .PeerPlayed(log) => {
@@ -148,8 +146,7 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
             let winner: Option<u8> = match r.byte(b)? { 0 => .Some(0), 1 => .Some(1), 2 => .None, _ => fail Malformed {} }
             let first = r.score(b)?
             let second = r.score(b)?
-            let next: Option<Deal> = match r.byte(b)? { 0 => .None, 1 => .Some(r.deal(b)?), _ => fail Malformed {} }
-            .GameOver { winner, scores: [first, second], next }
+            .GameOver { winner, scores: [first, second] }
         }
         8 => .RematchAsked
         _ => fail Malformed {}

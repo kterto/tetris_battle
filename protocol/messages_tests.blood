@@ -18,7 +18,7 @@ priv fn sample_log() -> Log {
     }
 }
 
-priv fn sample_scores() -> [core.Score; 2] { [core.Score { kos: 5, sent: 300 }, core.Score { kos: 0, sent: 65535 }] }
+priv fn sample_scores() -> [core.Score; 2] { [core.Score { kos: 3, sent: 300 }, core.Score { kos: 0, sent: 65535 }] }
 
 priv fn client_samples() -> Vec<FromClient> {
     [.Create, .Rematch, .Join("ABC234"), .Played(sample_log()), .Played(Log { game: 1, upto: 0, hash: 0, events: [] })]
@@ -29,9 +29,9 @@ priv fn server_samples() -> Vec<FromServer> {
         .Seated { seat: 1, code: "ABC234" },
         .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate),
         .Start { ticks: 7_200, deal: Deal { game: 255, first: std.u64.MAX, second: 7 } },
-        .GameOver { winner: .None, scores: sample_scores(), next: .Some(Deal { game: 2, first: 1, second: 2 }) },
-        .GameOver { winner: .Some(0), scores: sample_scores(), next: .None },
-        .GameOver { winner: .Some(1), scores: sample_scores(), next: .None },
+        .GameOver { winner: .None, scores: sample_scores() },
+        .GameOver { winner: .Some(0), scores: sample_scores() },
+        .GameOver { winner: .Some(1), scores: sample_scores() },
         .RematchAsked,
         .PeerPlayed(sample_log()), .PeerLeft, .Attacked(1), .Attacked(65535),
     ]
