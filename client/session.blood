@@ -4,6 +4,10 @@ pub const TICKS_PER_SECOND: u32 = 60
 pub const COUNTDOWN_TICKS: u32 = 180
 /// How often our moves go to the server.
 pub const REPORT_TICKS: u32 = 3
+/// How long a sideways key is held before it repeats.
+pub const REPEAT_DELAY: u32 = 10
+/// Ticks between repeats, sideways and down.
+pub const REPEAT_EVERY: u32 = 2
 
 @derive(Copy, Eq, Show)
 pub enum Phase { Idle, Waiting, Countdown, Playing, Refused(protocol.Refusal), PeerLeft }
@@ -21,12 +25,18 @@ pub struct Session {
     priv outbox: Vec<protocol.FromClient>
     /// Time not yet turned into ticks, in 60ths of a microsecond.
     priv spare: u64
+    /// Sideways keys being held, newest last.
+    priv sideways: Vec<core.Action>
+    priv sideways_ticks: u32
+    priv dropping: bool
+    priv dropping_ticks: u32
 }
 
 pub fn Session.new() -> Session {
     Session {
         phase: .Idle, code: "", countdown: 0, boards: [], broken: false
         seat: 0, pending: [], outbox: [], spare: 0
+        sideways: [], sideways_ticks: 0, dropping: false, dropping_ticks: 0
     }
 }
 
@@ -55,6 +65,48 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
     }
 }
 
+pub fn Session.key_down(mut s: Session, action: core.Action) {
+    match action {
+        .Left | .Right => {
+            s.sideways.retain({ held => held != action })
+            s.sideways.push(action)
+            s.sideways_ticks = 0
+        }
+        .SoftDrop => {
+            s.dropping = true
+            s.dropping_ticks = 0
+        }
+        _ => ()
+    }
+    s.press(action)
+}
+
+pub fn Session.key_up(mut s: Session, action: core.Action) {
+    if action == .SoftDrop { s.dropping = false }
+    if s.newest_sideways() == .Some(action) { s.sideways_ticks = 0 }
+    s.sideways.retain({ held => held != action })
+}
+
+pub fn Session.release_all(mut s: Session) {
+    s.sideways = []
+    s.dropping = false
+}
+
+priv fn Session.newest_sideways(s: Session) -> Option<core.Action> {
+    if s.sideways.is_empty() { .None } else { .Some(s.sideways[s.sideways.len() - 1]) }
+}
+
+priv fn Session.repeat_keys(mut s: Session) {
+    if s.newest_sideways() is .Some(action) {
+        s.sideways_ticks += 1
+        if s.sideways_ticks >= REPEAT_DELAY && (s.sideways_ticks - REPEAT_DELAY) % REPEAT_EVERY == 0 { s.press(action) }
+    }
+    if s.dropping {
+        s.dropping_ticks += 1
+        if s.dropping_ticks % REPEAT_EVERY == 0 { s.press(.SoftDrop) }
+    }
+}
+
 pub fn Session.press(mut s: Session, action: core.Action) {
     if s.phase != .Playing { return }
     s.boards[0].apply(action)
@@ -74,6 +126,7 @@ pub fn Session.run(mut s: Session, elapsed_us: u32) {
             }
             .Playing => {
                 s.boards[0].advance()
+                s.repeat_keys()
                 if s.boards[0].tick % REPORT_TICKS == 0 { s.report() }
             }
             _ => ()

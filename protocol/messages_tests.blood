@@ -7,6 +7,10 @@ priv fn sample_log() -> Log {
         events: [
             core.PlayerEvent { tick: 1, action: .Left },
             core.PlayerEvent { tick: 1, action: .Right },
+            core.PlayerEvent { tick: 5, action: .SoftDrop },
+            core.PlayerEvent { tick: 5, action: .Clockwise },
+            core.PlayerEvent { tick: 5, action: .CounterClockwise },
+            core.PlayerEvent { tick: 5, action: .Hold },
             core.PlayerEvent { tick: 69_999, action: .HardDrop },
         ]
     }
@@ -63,4 +67,15 @@ test "random bytes never crash the reader" (seed: u64, mut t: std.Tape) {
 test "room codes with other characters are refused" {
     assert (try FromClient.decode(FromClient.Join("abc234").encode())).is_err()
     assert (try FromClient.decode(FromClient.Join("AB/234").encode())).is_err()
+}
+
+test "every action has its own number and no other number is one" {
+    let seen: Set<u8> = Set.new()
+    for action in [core.Action.Left, core.Action.Right, core.Action.SoftDrop, core.Action.HardDrop, core.Action.Clockwise, core.Action.CounterClockwise, core.Action.Hold] {
+        let n = number_of(action)
+        assert action_of(n) == .Some(action)
+        seen.insert(n)
+    }
+    assert seen.len() == 7
+    assert action_of(0) == .None && action_of(8) == .None && action_of(255) == .None
 }

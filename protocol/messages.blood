@@ -109,13 +109,31 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
     m
 }
 
+/// The page uses the same numbers for its keys.
+pub fn number_of(action: core.Action) -> u8 {
+    match action { .Left => 1, .Right => 2, .HardDrop => 3, .SoftDrop => 4, .Clockwise => 5, .CounterClockwise => 6, .Hold => 7 }
+}
+
+pub fn action_of(number: u8) -> Option<core.Action> {
+    match number {
+        1 => .Some(.Left)
+        2 => .Some(.Right)
+        3 => .Some(.HardDrop)
+        4 => .Some(.SoftDrop)
+        5 => .Some(.Clockwise)
+        6 => .Some(.CounterClockwise)
+        7 => .Some(.Hold)
+        _ => .None
+    }
+}
+
 priv fn put_log(mut out: std.bytes.Bytes, log: Log) requires log.events.len() <= MAX_EVENTS {
     out.push_u32_le(log.upto)
     out.push_u64_le(log.hash)
     out.push_byte(log.events.len().to_u8())
     for e in log.events {
         out.push_u32_le(e.tick)
-        out.push_byte(match e.action { .Left => 1, .Right => 2, .HardDrop => 3 })
+        out.push_byte(number_of(e.action))
     }
 }
 
@@ -148,7 +166,7 @@ priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
     let events: Vec<core.PlayerEvent> = []
     for _ in 0..r.byte(b)?.to_u64() {
         let tick = r.u32(b)?
-        let action: core.Action = match r.byte(b)? { 1 => .Left, 2 => .Right, 3 => .HardDrop, _ => fail Malformed {} }
+        let action = action_of(r.byte(b)?) ?? fail Malformed {}
         events.push(core.PlayerEvent { tick, action })
     }
     Log { upto, hash, events }

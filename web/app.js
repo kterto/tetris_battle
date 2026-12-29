@@ -1,9 +1,14 @@
 // Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
 const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched."];
-const KEYS = { ArrowLeft: 1, ArrowRight: 2, Space: 3 };
-const COLORS = ["", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b"];
-const CELLS = 18, VIEW = 418, BUFFER = 4096;
+const KEYS = {
+  ArrowLeft: 1, ArrowRight: 2, Space: 3, ArrowDown: 4, ArrowUp: 5, KeyX: 5, KeyZ: 6,
+  KeyC: 7, ShiftLeft: 7, ShiftRight: 7,
+};
+const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b"];
+// Where things sit in the view; see client/exports.blood.
+const CODE = 12, OURS = 18, THEIRS = 225, VIEW = 432, BUFFER = 4096;
+const HELD = 1, NEXT = 2, CELLS = 7, GHOST = 10;
 
 const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
@@ -48,20 +53,59 @@ function flush() {
 }
 
 const painted = {};
-function paint(id, cells) {
-  const key = cells.join();
-  if (painted[id] === key) return;
+function changed(id, values) {
+  const key = values.join();
+  if (painted[id] === key) return false;
   painted[id] = key;
+  return true;
+}
+
+function square(g, x, y, size, kind) {
+  g.fillStyle = COLORS[kind % GHOST];
+  g.fillRect(x + 1, y + 1, size - 2, size - 2);
+  if (kind > GHOST) {
+    g.fillStyle = "#1b1d1f";
+    g.fillRect(x + 4, y + 4, size - 8, size - 8);
+  }
+}
+
+function paintBoard(id, cells) {
+  if (!changed(id, cells)) return;
   const canvas = $(id);
   const g = canvas.getContext("2d");
   const size = canvas.width / 10;
-  for (let i = 0; i < 200; i++) {
-    const x = (i % 10) * size, y = Math.floor(i / 10) * size;
-    g.fillStyle = "#1b1d1f";
-    g.fillRect(x, y, size, size);
-    g.fillStyle = cells[i] ? COLORS[cells[i]] : "#26292c";
-    g.fillRect(x + 1, y + 1, size - 2, size - 2);
-  }
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  cells.forEach((kind, i) => square(g, (i % 10) * size, Math.floor(i / 10) * size, size, kind));
+}
+
+/** Draws kinds one under the other, each centred in its own box. */
+function paintPieces(id, kinds) {
+  if (!changed(id, kinds)) return;
+  const canvas = $(id);
+  const g = canvas.getContext("2d");
+  const size = 20, box = 75;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  kinds.forEach((kind, n) => {
+    const bits = wasm.client_shape(kind);
+    const at = [...Array(16).keys()].filter((i) => (bits >> i) & 1).map((i) => [i % 4, i >> 2]);
+    const xs = at.map(([x]) => x), ys = at.map(([, y]) => y);
+    const left = (canvas.width - (Math.min(...xs) + Math.max(...xs) + 1) * size) / 2;
+    const top = n * box + (box - (Math.min(...ys) + Math.max(...ys) + 1) * size) / 2;
+    for (const [x, y] of at) square(g, left + x * size, top + y * size, size, kind);
+  });
+}
+
+function paintSide(view, at, side, nextCount) {
+  paintBoard(`${side}s`, view.subarray(at + CELLS, at + CELLS + 200));
+  paintPieces(`${side}-hold`, view.subarray(at + HELD, at + HELD + 1));
+  paintPieces(`${side}-next`, view.subarray(at + NEXT, at + NEXT + nextCount));
+}
+
+function playingStatus(view) {
+  if (view[3]) return "Your friend's board may be wrong.";
+  if (view[OURS] && view[THEIRS]) return "Both boards are full.";
+  if (view[OURS]) return "Your board is full.";
+  return view[THEIRS] ? "Your friend's board is full." : "";
 }
 
 function show() {
@@ -69,7 +113,7 @@ function show() {
   const view = bytes(VIEW).slice();
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
-  const code = new TextDecoder().decode(view.subarray(12, CELLS)).trim();
+  const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
   const started = phase === "countdown" || phase === "playing" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
@@ -77,13 +121,13 @@ function show() {
   $("keys").hidden = !started;
   if ($("link").value !== location.href) $("link").value = location.href;
   if (started) {
-    paint("ours", view.subarray(CELLS, CELLS + 200));
-    paint("theirs", view.subarray(CELLS + 200, VIEW));
+    paintSide(view, OURS, "our", 5);
+    paintSide(view, THEIRS, "their", 1);
   }
   const status = {
     waiting: "Waiting for your friend…",
     countdown: String(view[2]),
-    playing: view[3] ? "Your friend's board may be wrong." : "",
+    playing: playingStatus(view),
     refused: REFUSALS[view[1]],
     left: "Your friend left the game.",
   }[phase];
@@ -113,11 +157,14 @@ function frame() {
 
 addEventListener("keydown", (e) => {
   const key = KEYS[e.code];
-  if (!key || $("game").hidden) return;
+  if (!key || $("game").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault();
-  if (key === 3 && e.repeat) return;
-  wasm.client_press(session, key);
+  if (!e.repeat) wasm.client_key(session, key, 1);
 });
+addEventListener("keyup", (e) => {
+  if (KEYS[e.code]) wasm.client_key(session, KEYS[e.code], 0);
+});
+addEventListener("blur", () => wasm.client_release(session));
 $("create").onclick = () => {
   const n = wasm.client_create(buffer, BUFFER);
   connect(bytes(n).slice());

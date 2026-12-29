@@ -73,8 +73,11 @@ test "two sessions show the same two boards" (seed: u64, mut t: std.Tape) {
     let b = playing(1)
     let sent: u64 = 0
     for _ in 0..300u64 {
-        if t.pick(4) == 0 { a.press(if t.pick(2) == 0 { .Left } else { .HardDrop }) }
-        if t.pick(4) == 0 { b.press(if t.pick(2) == 0 { .Right } else { .HardDrop }) }
+        let keys: [core.Action; 7] = [.Left, .Right, .SoftDrop, .HardDrop, .Clockwise, .CounterClockwise, .Hold]
+        if t.pick(4) == 0 { a.key_down(keys[t.pick(7)]) }
+        if t.pick(4) == 0 { a.key_up(keys[t.pick(7)]) }
+        if t.pick(4) == 0 { b.key_down(keys[t.pick(7)]) }
+        if t.pick(4) == 0 { b.key_up(keys[t.pick(7)]) }
         a.run(16_667)
         b.run(16_667)
         sent += relay(mut a, mut b)
@@ -112,4 +115,79 @@ test "refusal and a lost partner stop play" {
     let r = Session.new()
     r.receive(.Refused(.RoomFull))
     assert r.phase == .Refused(.RoomFull)
+}
+
+/// The columns our piece moves while time passes, counted to the right.
+priv fn drift(mut s: Session, ticks: u32) -> i32 {
+    let x = s.boards[0].piece.x
+    for _ in 0..ticks { s.run(16_667) }
+    s.boards[0].piece.x - x
+}
+
+test "a held sideways key moves once, waits, then repeats" {
+    let s = playing(0)
+    s.boards[0].piece.x = 0
+    s.key_down(.Right)
+    assert s.boards[0].piece.x == 1
+    assert drift(mut s, 9) == 0
+    assert drift(mut s, 1) == 1
+    assert drift(mut s, 1) == 0
+    assert drift(mut s, 1) == 1
+    s.key_up(.Right)
+    assert drift(mut s, 20) == 0
+}
+
+test "the newest sideways key wins, and the older one takes over again" {
+    let s = playing(0)
+    s.boards[0].piece.x = 3
+    s.key_down(.Left)
+    s.key_down(.Right)
+    assert s.boards[0].piece.x == 3
+    assert drift(mut s, 12) == 2
+    s.key_up(.Right)
+    assert drift(mut s, 9) == 0
+    assert drift(mut s, 1) == 0 - 1
+    s.key_up(.Left)
+    assert drift(mut s, 20) == 0
+}
+
+test "holding down falls quickly without a wait" {
+    let s = playing(0)
+    let y = s.boards[0].piece.y
+    s.key_down(.SoftDrop)
+    assert s.boards[0].piece.y == y + 1
+    let _ = drift(mut s, 10)
+    assert s.boards[0].piece.y == y + 6
+    s.key_up(.SoftDrop)
+    let _ = drift(mut s, 10)
+    assert s.boards[0].piece.y == y + 6
+}
+
+test "turning, dropping and holding never repeat" {
+    for action in [core.Action.Clockwise, core.Action.HardDrop, core.Action.Hold] {
+        let s = playing(0)
+        s.key_down(action)
+        let after = s.boards[0].cells.clone()
+        let turn = s.boards[0].piece.turn
+        let _ = drift(mut s, 50)
+        assert s.boards[0].cells == after && s.boards[0].piece.turn == turn
+    }
+}
+
+test "a key held through the countdown works when play starts" {
+    let s = started(0)
+    s.key_down(.Left)
+    s.run(3 * SECOND)
+    let x = s.boards[0].piece.x
+    let _ = drift(mut s, 10)
+    assert s.boards[0].piece.x == x - 1
+}
+
+test "losing the keyboard lets go of every key" {
+    let s = playing(0)
+    s.key_down(.Left)
+    s.key_down(.SoftDrop)
+    let y = s.boards[0].piece.y
+    s.release_all()
+    assert drift(mut s, 30) == 0 && s.boards[0].piece.y == y
 }

@@ -11,12 +11,44 @@ test "the view has a fixed size in every phase" {
     assert view(s).len() == VIEW_LEN && view(s).view_of()[2] == 3
 }
 
-test "the view shows the falling piece once" {
+priv fn fresh() -> Session {
     let s = Session.new()
     s.receive(.Seated { seat: 0, code: "ABC234" })
     s.receive(.Start { first: 1, second: 2 })
-    s.run(4_100_000)
-    let filled: u64 = 0
-    for c in view(s).view_of()[18..218] { if c != 0 { filled += 1 } }
-    assert filled == 4
+    s
+}
+
+priv fn count(cells: [u8], low: u8, high: u8) -> u64 {
+    let n: u64 = 0
+    for c in cells { if c >= low && c <= high { n += 1 } }
+    n
+}
+
+test "our board shows the piece and its ghost, and the friend's only the piece" {
+    let s = fresh()
+    s.boards[0].piece.y = 25
+    s.boards[1].piece.y = 25
+    let v = view(s)
+    let ours = v.view_of()[OURS + CELLS..OURS + CELLS + 200]
+    let theirs = v.view_of()[THEIRS + CELLS..THEIRS + CELLS + 200]
+    assert count(ours, 1, 7) == 4 && count(ours, GHOST + 1, GHOST + 7) == 4
+    assert count(theirs, 1, 7) == 4 && count(theirs, GHOST + 1, GHOST + 7) == 0
+}
+
+test "we see five of our next pieces and one of the friend's" {
+    let s = fresh()
+    let v = view(s)
+    for i in 0..5u64 { assert v.view_of()[OURS + NEXT + i] == s.boards[0].queue[i] }
+    assert v.view_of()[THEIRS + NEXT] == s.boards[1].queue[0]
+    for i in 1..5u64 { assert v.view_of()[THEIRS + NEXT + i] == 0 }
+}
+
+test "the view carries the held piece and a finished board" {
+    let s = fresh()
+    assert view(s).view_of()[OURS + HELD] == 0 && view(s).view_of()[OURS] == 0
+    s.boards[0].held = 6
+    s.boards[1].over = true
+    let v = view(s)
+    assert v.view_of()[OURS + HELD] == 6 && v.view_of()[OURS] == 0
+    assert v.view_of()[THEIRS] == 1 && v.len() == VIEW_LEN
 }

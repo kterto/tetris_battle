@@ -1,44 +1,4 @@
-import { test as base, expect } from "@playwright/test";
-
-const HOP_MS = 75;
-
-const test = base.extend({
-  /** Opens a separate browser session whose messages take HOP_MS longer each way. */
-  visit: async ({ browser }, use, info) => {
-    const problems = [];
-    const contexts = [];
-    await use(async (path = "/") => {
-      const context = await browser.newContext(info.project.use);
-      contexts.push(context);
-      const page = await context.newPage();
-      page.on("pageerror", (e) => problems.push(String(e)));
-      page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-      await page.routeWebSocket("**/play", (client) => {
-        const server = client.connectToServer();
-        client.onMessage((m) => setTimeout(() => server.send(m), HOP_MS));
-        server.onMessage((m) => setTimeout(() => client.send(m), HOP_MS));
-      });
-      await page.goto(path);
-      return page;
-    });
-    await Promise.all(contexts.map((c) => c.close()));
-    expect(problems).toEqual([]);
-  },
-});
-
-const body = (page) => page.locator("body");
-const image = (page, id) => page.locator(id).evaluate((c) => c.toDataURL());
-
-async function startGame(visit) {
-  const ada = await visit();
-  await ada.getByRole("button", { name: "Create a room" }).click();
-  await expect(ada.getByLabel("Room link")).toHaveValue(/#[A-Z2-9]{6}$/);
-  const link = await ada.getByLabel("Room link").inputValue();
-  const bob = await visit(link);
-  return { ada, bob, link };
-}
-
-const playing = (page) => expect(body(page)).toHaveAttribute("data-phase", "playing", { timeout: 6000 });
+import { test, expect, body, image, startGame, playing } from "./game.js";
 
 test("two players join by link and see each other move", async ({ visit }) => {
   const { ada, bob } = await startGame(visit);
@@ -123,6 +83,6 @@ test("a player's game keeps running while their page is hidden", async ({ visit 
   await expect.poll(async () => {
     seen.add(await image(bob, "#theirs"));
     return tick();
-  }, { timeout: 8000 }).toBeGreaterThan(start + 200);
+  }, { timeout: 8000, intervals: [100] }).toBeGreaterThan(start + 200);
   expect(seen.size).toBeGreaterThan(2);
 });
