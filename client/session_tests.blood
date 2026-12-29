@@ -307,3 +307,71 @@ test "a rematch can only be asked for after a game" {
     s.ask_rematch()
     assert !s.asked && s.next_out().is_none()
 }
+
+test "cues tell what changed since the last time, once" {
+    let s = playing(0)
+    let _ = s.cues()
+    assert s.cues() == 0
+    s.press(.Left)
+    assert s.cues() == CUE_MOVED && s.cues() == 0
+    s.press(.Hold)
+    assert s.cues() == CUE_HELD
+    s.boards[0].piece = core.Piece { kind: 3, turn: 0, x: 3, y: 25 }
+    let _ = s.cues()
+    s.press(.Clockwise)
+    assert s.cues() == CUE_TURNED
+    s.press(.HardDrop)
+    assert s.cues() == CUE_LANDED
+    s.receive(.Attacked(2))
+    assert s.cues() == CUE_HIT
+}
+
+test "falling and a wall make no sound" {
+    let s = playing(0)
+    s.boards[0].piece.x = 0
+    let _ = s.cues()
+    s.press(.Left)
+    s.run(SECOND)
+    assert s.boards[0].piece.y > core.TOP - 1 && s.cues() == 0
+}
+
+test "clears, lines sent and knock-outs have their own cues" {
+    let s = playing(0)
+    let _ = s.cues()
+    s.boards[0].locks += 1
+    s.boards[0].gone = 1
+    s.boards[0].sent += 4
+    assert s.cues() == CUE_CLEARED | CUE_SENT
+    s.boards[0].kos += 1
+    assert s.cues() == CUE_KNOCKED
+    s.boards[1].kos += 1
+    assert s.cues() == CUE_SCORED
+}
+
+test "a new game starts without cues" {
+    let s = playing(0)
+    s.press(.HardDrop)
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.Start { ticks: 7_200, deal: deal(2) })
+    assert s.cues() == 0
+    let none = Session.new()
+    assert none.cues() == 0
+}
+
+test "the repeat delay and speed can be changed, within reason" {
+    let s = playing(0)
+    s.set_repeat(3, 1)
+    s.boards[0].piece.x = 0
+    s.key_down(.Right)
+    assert drift(mut s, 2) == 0 && drift(mut s, 3) == 3
+    s.key_up(.Right)
+    s.set_repeat(0, 0)
+    s.boards[0].piece.x = 0
+    s.key_down(.Right)
+    assert drift(mut s, 2) == 2
+    s.key_up(.Right)
+    s.set_repeat(9_999, 9_999)
+    s.boards[0].piece.x = 0
+    s.key_down(.Right)
+    assert drift(mut s, 59) == 0 && drift(mut s, 1) == 1 && drift(mut s, 59) == 0
+}

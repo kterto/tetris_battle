@@ -355,3 +355,27 @@ test "falling to a lower row gives a piece its full wait again" {
     b.advance()
     assert count(b) == 8
 }
+
+/// A board whose rows `full` miss only column 5, with a standing long piece above that gap.
+priv fn gapped(full: [i32], bombs: [i32]) -> Board {
+    let b = Board.new(1)
+    for y in full { for x in 0..COLS { if x != 5 { b.cells[(y * COLS + x).to_u64()] = 1 } } }
+    for y in bombs { for x in 0..COLS { b.cells[(y * COLS + x).to_u64()] = if x == 5 { BOMB } else { GARBAGE } } }
+    b.piece = Piece { kind: 1, turn: 1, x: 3, y: TOP }
+    b
+}
+
+test "a board remembers which rows the last piece removed" {
+    let b = gapped([37, 39], [])
+    assert b.locks == 0 && b.gone == 0
+    b.apply(.HardDrop)
+    assert b.locks == 1 && b.gone == (1 << 17) | (1 << 19)
+    b.apply(.HardDrop)
+    assert b.locks == 2 && b.gone == 0
+}
+
+test "rows are remembered where they were before any bomb went off" {
+    let b = gapped([34], [38, 39])
+    b.apply(.HardDrop)
+    assert b.sent > 0 && b.gone == (1 << 14) | (1 << 18) | (1 << 19)
+}
