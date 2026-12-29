@@ -1,11 +1,11 @@
-/// When a round ends and who wins it.
+/// When a game ends and who wins it.
 namespace core
 
 /// Two minutes.
-pub const ROUND_TICKS: u32 = 7200
+pub const GAME_TICKS: u32 = 7200
 pub const KOS_TO_WIN: u32 = 5
 pub const ROUNDS_TO_WIN: u8 = 2
-/// How long a round's result shows before the next countdown.
+/// How long a game's result shows before the next countdown.
 pub const RESULT_TICKS: u32 = 240
 
 @derive(Copy, Eq, Show)
@@ -15,7 +15,7 @@ pub struct Score {
     pub sent: u32
 }
 
-pub fn round_over(a: Board, b: Board, limit: u32) -> bool {
+pub fn game_over(a: Board, b: Board, limit: u32) -> bool {
     a.kos >= KOS_TO_WIN || b.kos >= KOS_TO_WIN || (a.tick >= limit && b.tick >= limit)
 }
 

@@ -1,5 +1,5 @@
 // Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
-const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "roundover", "matchover"];
+const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover", "matchover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
   "The game stopped because one player was out of contact for 10 seconds."];
 const KEYS = {
@@ -13,7 +13,7 @@ const CODE = 12, OURS = 18, THEIRS = 229, MATCH = 440, VIEW = 448, BUFFER = 4096
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, CELLS = 11, GHOST = 10;
 
 // Inside the match part of the view.
-const ROUND = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 4, RESULT = 5, REASON = 6, REMATCH = 7;
+const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 4, RESULT = 5, REASON = 6, REMATCH = 7;
 const LAST_SECONDS = 10, GO_TICKS = 45;
 
 const $ = (id) => document.getElementById(id);
@@ -156,20 +156,20 @@ function playingStatus(view) {
 function paintWins(id, wins, who) {
   if (!changed(id, [wins])) return;
   $(id).replaceChildren(...[0, 1].map((n) => Object.assign(document.createElement("i"), { className: n < wins ? "won" : "" })));
-  $(id).setAttribute("aria-label", `${who} won ${wins} of 2 rounds`);
+  $(id).setAttribute("aria-label", `${who} won ${wins} of 2 games`);
 }
 
 /** What the banner says as [headline, detail], or nothing. */
 function bannerText(phase, view, match, ourTick) {
-  if (phase === "countdown") return [String(view[2]), `Round ${match[ROUND]}`];
+  if (phase === "countdown") return [String(view[2]), `Game ${match[GAME]}`];
   if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
-  if (phase !== "roundover" && phase !== "matchover") return;
+  if (phase !== "gameover" && phase !== "matchover") return;
   const lines = (at) => view[at + SENT] + 256 * view[at + SENT + 1];
-  const reason = ["Same KOs and same lines. This round is played again.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
+  const reason = ["Same KOs and same lines. This game is played again.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
   const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${lines(OURS)} to ${lines(THEIRS)}`;
   const headline = phase === "matchover"
     ? ["", "You win the match!", "You lose the match"][match[RESULT]]
-    : ["", `You win round ${match[ROUND]}`, `You lose round ${match[ROUND]}`, "It's a tie"][match[RESULT]];
+    : ["", `You win game ${match[GAME]}`, `You lose game ${match[GAME]}`, "It's a tie"][match[RESULT]];
   const rematch = phase === "matchover" ? ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]] : "";
   return [headline, `${reason}\n${score}${rematch}`];
 }
@@ -197,7 +197,7 @@ function show() {
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
   const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
-  const started = phase === "countdown" || phase === "playing" || phase === "roundover" || phase === "matchover" || phase === "left";
+  const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "matchover" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
   $("game").hidden = !started;
@@ -215,7 +215,7 @@ function show() {
     waiting: "Waiting for your friend…",
     countdown: String(view[2]),
     playing: playingStatus(view),
-    roundover: banner?.[0],
+    gameover: banner?.[0],
     matchover: banner?.[0],
     refused: REFUSALS[view[1]],
     left: "Your friend left the game.",

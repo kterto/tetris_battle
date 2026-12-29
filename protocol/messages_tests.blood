@@ -2,7 +2,7 @@ namespace protocol
 
 priv fn sample_log() -> Log {
     Log {
-        round: 3
+        game: 3
         upto: 70_000
         hash: 0xfedcba9876543210
         events: [
@@ -21,17 +21,17 @@ priv fn sample_log() -> Log {
 priv fn sample_scores() -> [core.Score; 2] { [core.Score { kos: 5, sent: 300 }, core.Score { kos: 0, sent: 65535 }] }
 
 priv fn client_samples() -> Vec<FromClient> {
-    [.Create, .Rematch, .Join("ABC234"), .Played(sample_log()), .Played(Log { round: 1, upto: 0, hash: 0, events: [] })]
+    [.Create, .Rematch, .Join("ABC234"), .Played(sample_log()), .Played(Log { game: 1, upto: 0, hash: 0, events: [] })]
 }
 
 priv fn server_samples() -> Vec<FromServer> {
     [
         .Seated { seat: 1, code: "ABC234" },
         .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate),
-        .Start { ticks: 7_200, deal: Deal { round: 255, first: std.u64.MAX, second: 7 } },
-        .RoundOver { winner: .None, scores: sample_scores(), next: .Some(Deal { round: 2, first: 1, second: 2 }) },
-        .RoundOver { winner: .Some(0), scores: sample_scores(), next: .None },
-        .RoundOver { winner: .Some(1), scores: sample_scores(), next: .None },
+        .Start { ticks: 7_200, deal: Deal { game: 255, first: std.u64.MAX, second: 7 } },
+        .GameOver { winner: .None, scores: sample_scores(), next: .Some(Deal { game: 2, first: 1, second: 2 }) },
+        .GameOver { winner: .Some(0), scores: sample_scores(), next: .None },
+        .GameOver { winner: .Some(1), scores: sample_scores(), next: .None },
         .RematchAsked,
         .PeerPlayed(sample_log()), .PeerLeft, .Attacked(1), .Attacked(65535),
     ]
@@ -90,11 +90,11 @@ test "every action has its own number and no other number is one" {
 
 test "an attack of no lines is refused" {
     assert (try FromServer.decode(FromServer.Attacked(0).encode())).is_err()
-    let empty = Log { round: 1, upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
+    let empty = Log { game: 1, upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
     assert (try FromClient.decode(FromClient.Played(move empty).encode())).is_err()
 }
 
-test "a round of no length is refused" {
-    let deal = Deal { round: 1, first: 1, second: 2 }
+test "a game of no length is refused" {
+    let deal = Deal { game: 1, first: 1, second: 2 }
     assert (try FromServer.decode(FromServer.Start { ticks: 0, deal }.encode())).is_err()
 }

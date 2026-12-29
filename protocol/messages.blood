@@ -13,8 +13,8 @@ pub struct Malformed {}
 /// A stretch of one player's game: what they did up to tick `upto`, and their board's hash there.
 @derive(Eq, Show)
 pub struct Log {
-    /// Which round this belongs to, from its `Deal`.
-    pub round: u8
+    /// Which game this belongs to, from its `Deal`.
+    pub game: u8
     pub upto: u32
     pub hash: u64
     pub events: Vec<core.PlayerEvent>
@@ -29,10 +29,10 @@ pub enum FromClient {
     Rematch
 }
 
-/// What a new round needs: its number, counted from 1 without a break, and one seed per seat.
+/// What a new game needs: its number, counted from 1 without a break, and one seed per seat.
 @derive(Copy, Eq, Show)
 pub struct Deal {
-    pub round: u8
+    pub game: u8
     pub first: u64
     pub second: u64
 }
@@ -44,10 +44,10 @@ pub enum Refusal { UnknownRoom, RoomFull, BadMessage, TooLate }
 pub enum FromServer {
     Seated { seat: u8, code: str }
     Refused(Refusal)
-    /// A match begins. A round lasts `ticks`.
+    /// A match begins. A game lasts `ticks`.
     Start { ticks: u32, deal: Deal }
-    /// Scores are in seat order. With no next round, the match is over.
-    RoundOver { winner: Option<u8>, scores: [core.Score; 2], next: Option<Deal> }
+    /// Scores are in seat order. With no next game, the match is over.
+    GameOver { winner: Option<u8>, scores: [core.Score; 2], next: Option<Deal> }
     /// The other player wants a rematch.
     RematchAsked
     PeerPlayed(Log)
@@ -103,7 +103,7 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
             out.push_u32_le(ticks)
             put_deal(mut out, deal)
         }
-        .RoundOver { winner, scores, next } => {
+        .GameOver { winner, scores, next } => {
             out.push_byte(7)
             out.push_byte(winner ?? NOBODY)
             for s in scores {
@@ -149,7 +149,7 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
             let first = r.score(b)?
             let second = r.score(b)?
             let next: Option<Deal> = match r.byte(b)? { 0 => .None, 1 => .Some(r.deal(b)?), _ => fail Malformed {} }
-            .RoundOver { winner, scores: [first, second], next }
+            .GameOver { winner, scores: [first, second], next }
         }
         8 => .RematchAsked
         _ => fail Malformed {}
@@ -177,13 +177,13 @@ pub fn action_of(number: u8) -> Option<core.Action> {
 }
 
 priv fn put_deal(mut out: std.bytes.Bytes, deal: Deal) {
-    out.push_byte(deal.round)
+    out.push_byte(deal.game)
     out.push_u64_le(deal.first)
     out.push_u64_le(deal.second)
 }
 
 priv fn put_log(mut out: std.bytes.Bytes, log: Log) requires log.events.len() <= MAX_EVENTS {
-    out.push_byte(log.round)
+    out.push_byte(log.game)
     out.push_u32_le(log.upto)
     out.push_u64_le(log.hash)
     out.push_byte(log.events.len().to_u8())
@@ -214,9 +214,9 @@ priv fn Reader.u32(mut r: Reader, b: [u8]) -> u32 fails { Malformed } { std.byte
 priv fn Reader.u64(mut r: Reader, b: [u8]) -> u64 fails { Malformed } { std.bytes.load_u64_le(b, r.take(b, 8)?) }
 
 priv fn Reader.deal(mut r: Reader, b: [u8]) -> Deal fails { Malformed } {
-    let round = r.byte(b)?
+    let game = r.byte(b)?
     let first = r.u64(b)?
-    Deal { round, first, second: r.u64(b)? }
+    Deal { game, first, second: r.u64(b)? }
 }
 
 priv fn Reader.score(mut r: Reader, b: [u8]) -> core.Score fails { Malformed } {
@@ -240,7 +240,7 @@ priv fn Reader.code(mut r: Reader, b: [u8]) -> str fails { Malformed } {
 }
 
 priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
-    let round = r.byte(b)?
+    let game = r.byte(b)?
     let upto = r.u32(b)?
     let hash = r.u64(b)?
     let events: Vec<core.PlayerEvent> = []
@@ -252,7 +252,7 @@ priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
         }
         events.push(core.PlayerEvent { tick, what })
     }
-    Log { round, upto, hash, events }
+    Log { game, upto, hash, events }
 }
 
 priv fn Reader.end(r: Reader, b: [u8]) fails { Malformed } {

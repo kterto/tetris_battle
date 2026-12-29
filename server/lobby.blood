@@ -27,7 +27,7 @@ priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 priv enum Phase {
     /// For the second player.
     Waiting
-    /// From the first countdown to the last round's end, with the pauses in between.
+    /// From the first countdown to the last game's end, with the pauses in between.
     Playing
     /// The match is won. Holds who has asked for a rematch.
     Over([bool; 2])
@@ -37,13 +37,13 @@ priv struct Room {
     /// Connection numbers in seat order.
     players: Vec<u64>
     phase: Phase
-    /// Goes up with every round, also after a tie or a rematch, so late reports can be told apart.
-    round: u8
+    /// Goes up with every game, also after a tie or a rematch, so late reports can be told apart.
+    game: u8
     /// Rounds won in this match, by seat.
     wins: [u8; 2]
     /// Empty until both players are here.
     seats: Vec<Seat>
-    /// When this round's countdown starts. It can lie ahead, while a result is showing.
+    /// When this game's countdown starts. It can lie ahead, while a result is showing.
     started_ms: u64
 }
 
@@ -71,10 +71,10 @@ pub struct Lobby {
     priv rooms: Map<str, Room>
     /// Which room each seated connection is in.
     priv seated: Map<u64, str>
-    priv round_ticks: u32
+    priv game_ticks: u32
 }
 
-pub fn Lobby.new(round_ticks: u32 = core.ROUND_TICKS) -> Lobby { Lobby { rooms: Map.new(), seated: Map.new(), round_ticks } }
+pub fn Lobby.new(game_ticks: u32 = core.GAME_TICKS) -> Lobby { Lobby { rooms: Map.new(), seated: Map.new(), game_ticks } }
 
 pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<Letter> {
     let .Some(message) = (try protocol.FromClient.decode(bytes)).ok() else { return refuse(from, .BadMessage) }
@@ -111,7 +111,7 @@ priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
     let n = fresh.code
     while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
     let code = room_code(n)
-    l.rooms.insert(code.clone(), Room { players: [from], phase: .Waiting, round: 0, wins: [0, 0], seats: [], started_ms: 0 })
+    l.rooms.insert(code.clone(), Room { players: [from], phase: .Waiting, game: 0, wins: [0, 0], seats: [], started_ms: 0 })
     l.seated.insert(from, code.clone())
     [Letter { to: from, message: .Seated { seat: 0, code } }]
 }
@@ -126,7 +126,7 @@ priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Lett
         room.players.push(from)
         l.seated.insert(from, code.clone())
         out.push(Letter { to: from, message: .Seated { seat: 1, code: code.clone() } })
-        out.append_move(room.start_match(l.round_ticks, fresh))
+        out.append_move(room.start_match(l.game_ticks, fresh))
     }
     l.rooms.insert(code.clone(), move room)
     out
@@ -136,11 +136,11 @@ priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, fresh: Fresh) -> 
     let .Some(code) = l.seated.get_cloned(from) else { return [] }
     let .Some(room) = l.rooms.remove(code) else { return [] }
     let seat: u64 = if room.players[0] == from { 0 } else { 1 }
-    // A report can cross with the news that its round has ended.
-    let stale = room.phase is .Over(_) || (room.phase == .Playing && log.round != room.round)
-    let verdict: Verdict = if stale { .Fine(0) } else { room.judge(seat, log, l.round_ticks, fresh.now_ms) }
-    let ended = !stale && verdict is .Fine(_) && core.round_over(room.seats[0].board, room.seats[1].board, l.round_ticks)
-    let result: Vec<Letter> = if ended { room.end_round(fresh) } else { [] }
+    // A report can cross with the news that its game has ended.
+    let stale = room.phase is .Over(_) || (room.phase == .Playing && log.game != room.game)
+    let verdict: Verdict = if stale { .Fine(0) } else { room.judge(seat, log, l.game_ticks, fresh.now_ms) }
+    let ended = !stale && verdict is .Fine(_) && core.game_over(room.seats[0].board, room.seats[1].board, l.game_ticks)
+    let result: Vec<Letter> = if ended { room.end_game(fresh) } else { [] }
     let players = room.players.clone()
     l.rooms.insert(move code, move room)
     if stale { return [] }
@@ -174,7 +174,7 @@ priv fn Lobby.rematch(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
     if room.phase is .Over(before) && !before[seat] {
         let asked = before
         asked[seat] = true
-        if asked[1 - seat] { out = room.start_match(l.round_ticks, fresh) } else {
+        if asked[1 - seat] { out = room.start_match(l.game_ticks, fresh) } else {
             room.phase = .Over(asked)
             out.push(Letter { to: room.players[1 - seat], message: .RematchAsked })
         }
@@ -195,13 +195,13 @@ priv fn Room.start_match(mut r: Room, ticks: u32, fresh: Fresh) -> Vec<Letter> {
 }
 
 priv fn Room.deal(mut r: Room, fresh: Fresh, starts_ms: u64) -> protocol.Deal {
-    r.round = r.round.wrapping_add(1)
+    r.game = r.game.wrapping_add(1)
     r.seats = [Seat { board: core.Board.new(fresh.first), owed: [] }, Seat { board: core.Board.new(fresh.second), owed: [] }]
     r.started_ms = starts_ms
-    protocol.Deal { round: r.round, first: fresh.first, second: fresh.second }
+    protocol.Deal { game: r.game, first: fresh.first, second: fresh.second }
 }
 
-priv fn Room.end_round(mut r: Room, fresh: Fresh) -> Vec<Letter> {
+priv fn Room.end_game(mut r: Room, fresh: Fresh) -> Vec<Letter> {
     let scores = core.scores(r.seats[0].board, r.seats[1].board)
     let winner = core.winner(scores)
     if winner is .Some(seat) { r.wins[seat.to_u64()] += 1 }
@@ -211,7 +211,7 @@ priv fn Room.end_round(mut r: Room, fresh: Fresh) -> Vec<Letter> {
     } else {
         .Some(r.deal(fresh, fresh.now_ms + core.RESULT_TICKS.to_u64() * 1000 / core.TICKS_PER_SECOND.to_u64()))
     }
-    r.tell_both(.RoundOver { winner, scores, next })
+    r.tell_both(.GameOver { winner, scores, next })
 }
 
 /// Replays `log` on our copy of the board, checks it against the clock, and records what it sent.

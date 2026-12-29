@@ -7,13 +7,13 @@ priv fn at(tick: u32, kos: u32) -> Board {
     b
 }
 
-test "a round ends at the fifth KO, or when both boards reach the limit" {
-    assert !round_over(at(100, 4), at(200, 4), 7200)
-    assert round_over(at(100, 5), at(200, 0), 7200)
-    assert round_over(at(100, 0), at(200, 5), 7200)
-    assert !round_over(at(7200, 0), at(7199, 0), 7200)
-    assert !round_over(at(7199, 0), at(7200, 0), 7200)
-    assert round_over(at(7200, 0), at(7200, 0), 7200)
+test "a game ends at the fifth KO, or when both boards reach the limit" {
+    assert !game_over(at(100, 4), at(200, 4), 7200)
+    assert game_over(at(100, 5), at(200, 0), 7200)
+    assert game_over(at(100, 0), at(200, 5), 7200)
+    assert !game_over(at(7200, 0), at(7199, 0), 7200)
+    assert !game_over(at(7199, 0), at(7200, 0), 7200)
+    assert game_over(at(7200, 0), at(7200, 0), 7200)
 }
 
 test "most KOs wins, then most lines sent, and an exact tie has no winner" {

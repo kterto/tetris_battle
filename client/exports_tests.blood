@@ -7,14 +7,14 @@ test "the view has a fixed size in every phase" {
     let waiting = view(s)
     assert waiting.len() == VIEW_LEN
     assert waiting.to_str_range(12, 18)? == "ABC234"
-    s.receive(.Start { ticks: core.ROUND_TICKS, deal: protocol.Deal { round: 1, first: 1, second: 2 } })
+    s.receive(.Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 1, second: 2 } })
     assert view(s).len() == VIEW_LEN && view(s).view_of()[2] == 3
 }
 
 priv fn fresh() -> Session {
     let s = Session.new()
     s.receive(.Seated { seat: 0, code: "ABC234" })
-    s.receive(.Start { ticks: core.ROUND_TICKS, deal: protocol.Deal { round: 1, first: 1, second: 2 } })
+    s.receive(.Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 1, second: 2 } })
     s
 }
 
@@ -94,36 +94,36 @@ test "the view carries the clock, rounded up to whole seconds" {
     assert u16_at(s, MATCH + CLOCK) == 0
 }
 
-test "the view carries the round, the wins and the result" {
+test "the view carries the game, the wins and the result" {
     let s = fresh()
-    assert view(s).view_of()[MATCH + ROUND] == 1 && view(s).view_of()[MATCH + RESULT] == 0
+    assert view(s).view_of()[MATCH + GAME] == 1 && view(s).view_of()[MATCH + RESULT] == 0
     let scores = [core.Score { kos: 1, sent: 300 }, core.Score { kos: 1, sent: 7 }]
-    s.receive(.RoundOver { winner: .Some(0), scores, next: .Some(protocol.Deal { round: 2, first: 3, second: 4 }) })
+    s.receive(.GameOver { winner: .Some(0), scores, next: .Some(protocol.Deal { game: 2, first: 3, second: 4 }) })
     let v = view(s)
     assert v.len() == VIEW_LEN
-    assert v.view_of()[MATCH + ROUND] == 1 && v.view_of()[MATCH + WINS] == 1 && v.view_of()[MATCH + WINS + 1] == 0
+    assert v.view_of()[MATCH + GAME] == 1 && v.view_of()[MATCH + WINS] == 1 && v.view_of()[MATCH + WINS + 1] == 0
     assert v.view_of()[MATCH + RESULT] == 1 && v.view_of()[MATCH + REASON] == 3
     // The server's final scores, not whatever our boards happen to show.
     assert v.view_of()[OURS + KOS] == 1 && u16_at(s, OURS + SENT) == 300 && u16_at(s, THEIRS + SENT) == 7
     s.run(4_000_000)
-    assert view(s).view_of()[MATCH + ROUND] == 2 && view(s).view_of()[MATCH + RESULT] == 0
+    assert view(s).view_of()[MATCH + GAME] == 2 && view(s).view_of()[MATCH + RESULT] == 0
 }
 
-test "a tie keeps the round number, and every reason has its own code" {
-    for (winner, kos, code, round) in [(Option.Some(1u8), 5u32, 1u8, 2u8), (.Some(1), 4, 2, 2), (.Some(1), 0, 3, 2), (.None, 0, 0, 1)] {
+test "a tie keeps the game number, and every reason has its own code" {
+    for (winner, kos, code, game) in [(Option.Some(1u8), 5u32, 1u8, 2u8), (.Some(1), 4, 2, 2), (.Some(1), 0, 3, 2), (.None, 0, 0, 1)] {
         let s = fresh()
         let scores = [core.Score { kos: 0, sent: 0 }, core.Score { kos, sent: 0 }]
-        s.receive(.RoundOver { winner, scores, next: .Some(protocol.Deal { round: 2, first: 3, second: 4 }) })
+        s.receive(.GameOver { winner, scores, next: .Some(protocol.Deal { game: 2, first: 3, second: 4 }) })
         assert view(s).view_of()[MATCH + RESULT] == (if winner.is_some() { 2 } else { 3 })
-        assert view(s).view_of()[MATCH + REASON] == code && view(s).view_of()[MATCH + ROUND] == 1
+        assert view(s).view_of()[MATCH + REASON] == code && view(s).view_of()[MATCH + GAME] == 1
         s.run(4_000_000)
-        assert view(s).view_of()[MATCH + ROUND] == round
+        assert view(s).view_of()[MATCH + GAME] == game
     }
 }
 
 test "the view tells who wants a rematch" {
     let s = fresh()
-    s.receive(.RoundOver { winner: .Some(0), scores: [core.Score { kos: 5, sent: 0 }, core.Score { kos: 0, sent: 0 }], next: .None })
+    s.receive(.GameOver { winner: .Some(0), scores: [core.Score { kos: 5, sent: 0 }, core.Score { kos: 0, sent: 0 }], next: .None })
     assert view(s).view_of()[MATCH + REMATCH] == 0
     s.receive(.RematchAsked)
     assert view(s).view_of()[MATCH + REMATCH] == 2

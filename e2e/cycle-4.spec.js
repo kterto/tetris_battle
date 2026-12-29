@@ -16,15 +16,15 @@ async function sameResult(ada, bob) {
   for (const page of [ada, bob]) await expect(body(page)).toHaveAttribute("data-broken", "0");
 }
 
-/** Drops pieces in the middle until the round is decided. */
+/** Drops pieces in the middle until the game is decided. */
 async function giveUp(page) {
   while ((await body(page).getAttribute("data-phase")) === "playing") await page.keyboard.press("Space");
 }
 
-test.describe("with two-minute rounds", () => {
+test.describe("with two-minute games", () => {
   test.use({ baseURL: "http://127.0.0.1:8123" });
 
-  test("5 KOs win a round, two rounds win the match, and a rematch starts from zero", async ({ visit }) => {
+  test("5 KOs win a game, two games win the match, and a rematch starts from zero", async ({ visit }) => {
     test.setTimeout(90_000);
     const { ada, bob } = await bothPlaying(visit);
     await expect(headline(ada)).toHaveText("GO!");
@@ -32,19 +32,19 @@ test.describe("with two-minute rounds", () => {
     expect(await seconds(ada)).toBeGreaterThan(100);
 
     await giveUp(bob);
-    await Promise.all([phase(ada, "roundover"), phase(bob, "roundover")]);
-    await expect(headline(ada)).toHaveText("You win round 1");
-    await expect(headline(bob)).toHaveText("You lose round 1");
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await expect(headline(ada)).toHaveText("You win game 1");
+    await expect(headline(bob)).toHaveText("You lose game 1");
     await expect(ada.locator("#detail")).toContainText("5 KOs!");
     await sameResult(ada, bob);
-    await Promise.all([shot(ada, "ada-wins-round"), shot(bob, "bob-loses-round")]);
+    await Promise.all([shot(ada, "ada-wins-game"), shot(bob, "bob-loses-game")]);
 
     await Promise.all([phase(ada, "countdown"), phase(bob, "countdown")]);
-    await expect(ada.locator("#detail")).toHaveText("Round 2");
+    await expect(ada.locator("#detail")).toHaveText("Game 2");
     await expect(wins(ada, "our")).toHaveCount(1);
     await expect(wins(bob, "their")).toHaveCount(1);
     await expect(ada.locator("#our-kos")).toHaveText("0");
-    await shot(ada, "ada-round-2");
+    await shot(ada, "ada-game-2");
     await Promise.all([playing(ada), playing(bob)]);
 
     await giveUp(bob);
@@ -61,7 +61,7 @@ test.describe("with two-minute rounds", () => {
     await ada.getByRole("button", { name: "Play again" }).click();
     await Promise.all([phase(ada, "countdown"), phase(bob, "countdown")]);
     for (const page of [ada, bob]) {
-      await expect(page.locator("#detail")).toHaveText("Round 1");
+      await expect(page.locator("#detail")).toHaveText("Game 1");
       await expect(page.locator(".wins .won")).toHaveCount(0);
       await expect(page.locator("#clock")).toHaveText("2:00");
     }
@@ -76,26 +76,26 @@ test.describe("with two-minute rounds", () => {
   });
 });
 
-test.describe("with twelve-second rounds", () => {
+test.describe("with twelve-second games", () => {
   test.use({ baseURL: "http://127.0.0.1:8125" });
 
   test("time up: more lines sent wins, and an exact tie is played again", async ({ visit }) => {
     test.setTimeout(90_000);
     const { ada, bob } = await bothPlaying(visit);
-    // Nobody does anything in round 1.
-    await Promise.all([phase(ada, "roundover"), phase(bob, "roundover")]);
+    // Nobody does anything in game 1.
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
     for (const page of [ada, bob]) await expect(headline(page)).toHaveText("It's a tie");
     await sameResult(ada, bob);
     await shot(ada, "tie");
     await phase(ada, "countdown");
-    await expect(ada.locator("#detail")).toHaveText("Round 1");
+    await expect(ada.locator("#detail")).toHaveText("Game 1");
     await expect(ada.locator(".wins .won")).toHaveCount(0);
 
     await Promise.all([playing(ada), playing(bob)]);
     await play(ada, ADA_FOUR);
-    await Promise.all([phase(ada, "roundover"), phase(bob, "roundover")]);
-    await expect(headline(ada)).toHaveText("You win round 1");
-    await expect(headline(bob)).toHaveText("You lose round 1");
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await expect(headline(ada)).toHaveText("You win game 1");
+    await expect(headline(bob)).toHaveText("You lose game 1");
     await expect(ada.locator("#detail")).toContainText("Same KOs, more lines sent\nKOs 0 to 0, lines sent 4 to 0");
     await sameResult(ada, bob);
   });
@@ -107,10 +107,10 @@ test.describe("with twelve-second rounds", () => {
     await expect(ada.locator("#our-sent")).toHaveText("4");
     // Ada tops out once by herself.
     while ((await ada.locator("#their-kos").innerText()) === "0") await play(ada, "0:3");
-    await Promise.all([phase(ada, "roundover"), phase(bob, "roundover")]);
-    await expect(headline(bob)).toHaveText("You win round 1");
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await expect(headline(bob)).toHaveText("You win game 1");
     await expect(bob.locator("#detail")).toContainText("More KOs\nKOs 1 to 0, lines sent 0 to 4");
-    await expect(headline(ada)).toHaveText("You lose round 1");
+    await expect(headline(ada)).toHaveText("You lose game 1");
     await sameResult(ada, bob);
   });
 
@@ -121,8 +121,8 @@ test.describe("with twelve-second rounds", () => {
     bob.stall(5000);
     await play(ada, ADA_FOUR);
     await expect(ada.locator("#status")).toHaveText("Time! Waiting for your friend to finish…", { timeout: 10_000 });
-    await Promise.all([phase(ada, "roundover"), phase(bob, "roundover")]);
-    await expect(headline(ada)).toHaveText("You win round 1");
+    await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
+    await expect(headline(ada)).toHaveText("You win game 1");
     await sameResult(ada, bob);
   });
 });
@@ -131,17 +131,17 @@ test.describe("with the real clock", () => {
   test.skip(!process.env.FULL_CLOCK, "takes over two minutes; run by `make prove`");
   test.use({ baseURL: "http://127.0.0.1:8124" });
 
-  test("a round lasts two real minutes", async ({ visit }) => {
+  test("a game lasts two real minutes", async ({ visit }) => {
     test.setTimeout(180_000);
     const { ada, bob } = await bothPlaying(visit);
     const start = Date.now();
     await play(bob, "0:3");
-    await phase(ada, "roundover", 140_000);
+    await phase(ada, "gameover", 140_000);
     const took = (Date.now() - start) / 1000;
-    console.log(`the round took ${took.toFixed(1)} seconds`);
+    console.log(`the game took ${took.toFixed(1)} seconds`);
     expect(took).toBeGreaterThan(118);
     expect(took).toBeLessThan(123);
-    await phase(bob, "roundover");
+    await phase(bob, "gameover");
     await sameResult(ada, bob);
   });
 });

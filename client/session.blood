@@ -8,13 +8,13 @@ pub const REPEAT_DELAY: u32 = 10
 pub const REPEAT_EVERY: u32 = 2
 
 @derive(Copy, Eq, Show)
-pub enum Phase { Idle, Waiting, Countdown, Playing, RoundOver, MatchOver, Refused(protocol.Refusal), PeerLeft }
+pub enum Phase { Idle, Waiting, Countdown, Playing, GameOver, MatchOver, Refused(protocol.Refusal), PeerLeft }
 
 @derive(Copy, Eq, Show)
 pub enum Outcome { Won, Lost, Tied }
 
 @derive(Copy, Eq, Show)
-pub struct RoundResult {
+pub struct GameResult {
     pub outcome: Outcome
     /// Ours, then the friend's.
     pub scores: [core.Score; 2]
@@ -28,14 +28,14 @@ pub struct Session {
     pub boards: Vec<core.Board>
     /// Rounds won in this match: ours, then the friend's.
     pub wins: [u8; 2]
-    /// The round just finished, until the next countdown.
-    pub result: Option<RoundResult>
+    /// The game just finished, until the next countdown.
+    pub result: Option<GameResult>
     pub asked: bool
     pub friend_asked: bool
-    /// Ticks in a round.
+    /// Ticks in a game.
     pub limit: u32
-    priv round: u8
-    /// The boards of the round just finished.
+    priv game: u8
+    /// The boards of the game just finished.
     priv finished: Vec<core.Board>
     /// Ticks left to show a result.
     priv showing: u32
@@ -58,8 +58,8 @@ pub struct Session {
 pub fn Session.new() -> Session {
     Session {
         phase: .Idle, code: "", countdown: 0, boards: [], broken: false
-        wins: [0, 0], result: .None, asked: false, friend_asked: false, limit: core.ROUND_TICKS
-        round: 0, finished: [], showing: 0, idle: 0
+        wins: [0, 0], result: .None, asked: false, friend_asked: false, limit: core.GAME_TICKS
+        game: 0, finished: [], showing: 0, idle: 0
         seat: 0, pending: [], outbox: [], spare: 0
         sideways: [], sideways_ticks: 0, dropping: false, dropping_ticks: 0
     }
@@ -82,21 +82,21 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
             s.take_deal(deal)
             s.count_down()
         }
-        .RoundOver { winner, scores, next } => {
+        .GameOver { winner, scores, next } => {
             let us = s.seat.to_u64()
             let outcome: Outcome = if winner is .Some(seat) { if seat == s.seat { .Won } else { .Lost } } else { .Tied }
             match outcome { .Won => s.wins[0] += 1, .Lost => s.wins[1] += 1, .Tied => () }
-            s.result = .Some(RoundResult { outcome, scores: [scores[us], scores[1 - us]] })
+            s.result = .Some(GameResult { outcome, scores: [scores[us], scores[1 - us]] })
             s.finished = std.mem.take(mut s.boards)
             if next is .Some(deal) {
                 s.take_deal(deal)
                 s.showing = core.RESULT_TICKS
-                s.phase = .RoundOver
+                s.phase = .GameOver
             } else { s.phase = .MatchOver }
         }
         .RematchAsked => s.friend_asked = true
         .PeerPlayed(log) => {
-            if s.boards.len() == 2 && log.round == s.round {
+            if s.boards.len() == 2 && log.game == s.game {
                 let ok = try { s.boards[1].replay(log.events, log.upto)?; true } catch { core.BadLog {} => false }
                 if !ok || s.boards[1].hash() != log.hash { s.broken = true }
             }
@@ -112,7 +112,7 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
 
 priv fn Session.take_deal(mut s: Session, deal: protocol.Deal) {
     let (ours, theirs) = if s.seat == 0 { (deal.first, deal.second) } else { (deal.second, deal.first) }
-    s.round = deal.round
+    s.game = deal.game
     s.boards = [core.Board.new(ours), core.Board.new(theirs)]
     s.pending = []
     s.idle = 0
@@ -125,7 +125,7 @@ priv fn Session.count_down(mut s: Session) {
     s.phase = .Countdown
 }
 
-/// The board to draw for us (0) or the friend (1). After a round, that is the finished one.
+/// The board to draw for us (0) or the friend (1). After a game, that is the finished one.
 pub fn Session.shown(s: Session, side: u64) -> Option<view core.Board> {
     if s.finished.is_empty() { s.boards.get_view(side) } else { s.finished.get_view(side) }
 }
@@ -199,7 +199,7 @@ pub fn Session.run(mut s: Session, elapsed_us: u32) {
                 s.countdown -= 1
                 if s.countdown == 0 { s.phase = .Playing }
             }
-            .RoundOver => {
+            .GameOver => {
                 s.showing -= 1
                 if s.showing == 0 { s.count_down() }
             }
@@ -226,5 +226,5 @@ pub fn Session.next_out(mut s: Session) -> Option<protocol.FromClient> {
 
 priv fn Session.report(mut s: Session) {
     let events = std.mem.take(mut s.pending)
-    s.outbox.push(.Played(protocol.Log { round: s.round, upto: s.boards[0].tick, hash: s.boards[0].hash(), events }))
+    s.outbox.push(.Played(protocol.Log { game: s.game, upto: s.boards[0].tick, hash: s.boards[0].hash(), events }))
 }
