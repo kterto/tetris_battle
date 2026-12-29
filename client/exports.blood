@@ -2,10 +2,10 @@
 namespace client
 
 /// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our board, their board, the match.
-pub const VIEW_LEN: u64 = 450
+pub const VIEW_LEN: u64 = 460
 pub const OURS: u64 = 18
-pub const THEIRS: u64 = 229
-pub const MATCH: u64 = 440
+pub const THEIRS: u64 = 234
+pub const MATCH: u64 = 450
 /// Inside the match: game number, seconds on the clock, games we won, games the friend won, result (1 won, 2 lost, 3 tied),
 /// reason (1 five KOs, 2 more KOs, 3 more lines), who wants another game (1 us, 2 the friend, 3 both).
 pub const GAME: u64 = 0
@@ -14,13 +14,16 @@ pub const WINS: u64 = 3
 pub const RESULT: u64 = 7
 pub const REASON: u64 = 8
 pub const REMATCH: u64 = 9
-/// Inside a board: in a KO, held, five next pieces, garbage waiting, lines sent, KOs scored, 200 cells.
+/// Inside a board: in a KO, held, five next pieces, garbage waiting, lines sent, KOs scored, pieces locked (last byte),
+/// rows the last piece removed (bits), 200 cells.
 pub const HELD: u64 = 1
 pub const NEXT: u64 = 2
 pub const WAITING: u64 = 7
 pub const SENT: u64 = 8
 pub const KOS: u64 = 10
-pub const CELLS: u64 = 11
+pub const LOCKS: u64 = 11
+pub const GONE: u64 = 12
+pub const CELLS: u64 = 16
 /// Added to a kind to draw it as a ghost.
 pub const GHOST: u8 = 10
 
@@ -49,6 +52,18 @@ pub fn client_key(h: u64, key: u32, down: bool) {
 @export("client_release")
 pub fn client_release(h: u64) {
     let _ = std.hot.try_with_box_mut<Session, ()>(h, { mut s => s.release_all() })
+}
+
+/// What changed on the boards since the last call, as the cues of `Session.cues`.
+@export("client_cues")
+pub fn client_cues(h: u64) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h, { mut s => s.cues() }) ?? 0
+}
+
+/// Sets the sideways repeat, in ticks.
+@export("client_repeat")
+pub fn client_repeat(h: u64, delay: u32, every: u32) {
+    let _ = std.hot.try_with_box_mut<Session, ()>(h, { mut s => s.set_repeat(delay, every) })
 }
 
 @export("client_rematch")
@@ -157,6 +172,8 @@ priv fn put_board(mut out: std.bytes.Bytes, b: core.Board, score: core.Score, ou
     out.push_byte(std.num.min(b.waiting, 255).to_u8())
     out.push_u16_le(std.num.min(score.sent, 65535).to_u16())
     out.push_byte(std.num.min(score.kos, 255).to_u8())
+    out.push_byte((b.locks % 256).to_u8())
+    out.push_u32_le(b.gone)
     let piece = b.piece.cells()
     let ghost = b.ghost().cells()
     for y in core.TOP..core.ROWS {

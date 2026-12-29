@@ -1,16 +1,17 @@
-// Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
+// Glue only: keys, socket and screen. Every rule lives in the WebAssembly module.
+import { ACTIONS, actionFor, keyNames, onSettings, settings } from "./settings.js";
+import { closeRows, flyLines, paintBoard, paintMeter, paintMoving, paintPieces, write } from "./paint.js";
+import { sound } from "./sound.js";
+import { isOpen, openSettings } from "./dialog.js";
+
 const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
   "The game stopped because one player was out of contact for 10 seconds."];
-const KEYS = {
-  ArrowLeft: 1, ArrowRight: 2, Space: 3, ArrowDown: 4, ArrowUp: 5, KeyX: 5, KeyZ: 6,
-  KeyC: 7, ShiftLeft: 7, ShiftRight: 7,
-};
-const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b", "#8d959c", "#8d959c"];
-const BOMB = 9, METER_LINES = 20;
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 229, MATCH = 440, VIEW = 450, BUFFER = 4096;
-const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, CELLS = 11, GHOST = 10;
+const CODE = 12, OURS = 18, THEIRS = 234, MATCH = 450, VIEW = 460, BUFFER = 4096;
+const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CELLS = 16;
+// What `client_cues` adds together; see client/session.blood.
+const CLEARED = 16, CUES = [[1, "moved"], [2, "turned"], [4, "held"], [8, "landed"], [32, "sent"], [64, "hit"], [128, "knocked"], [256, "scored"]];
 
 // Inside the match part of the view.
 const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
@@ -20,16 +21,19 @@ const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
 const wasm = instance.exports;
 wasm.__wasm_call_ctors?.();
-const session = wasm.client_new();
+let session = wasm.client_new();
 const buffer = wasm.blood_alloc(BUFFER, 16) >>> 0;
 const bytes = (n) => new Uint8Array(wasm.memory.buffer, buffer, n);
 
 let socket;
 let lost = false;
+/** What the last frame showed. */
+let before;
 
 function connect(firstMessage) {
   $("lobby").hidden = true;
   $("status").textContent = "Connecting…";
+  lost = false;
   socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/play`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(firstMessage);
@@ -38,6 +42,23 @@ function connect(firstMessage) {
     wasm.client_receive(session, buffer, data.byteLength);
   };
   socket.onclose = () => { lost = true; };
+}
+
+/** Leaves any room and shows the start page, with the reason if there is one. */
+function backToStart(reason = "") {
+  if (socket) {
+    socket.onopen = socket.onmessage = socket.onclose = null;
+    socket.close();
+  }
+  socket = before = undefined;
+  lost = false;
+  session = wasm.client_new();
+  wasm.client_repeat(session, settings.delay, settings.every);
+  history.replaceState(null, "", "/");
+  for (const id of ["invite", "clock", "game", "keys", "again"]) $(id).hidden = true;
+  $("lobby").hidden = false;
+  $("status").textContent = reason;
+  document.body.dataset.phase = "idle";
 }
 
 function join(code) {
@@ -58,92 +79,43 @@ function flush() {
   }
 }
 
-const painted = {};
-function changed(id, values) {
-  const key = values.join();
-  if (painted[id] === key) return false;
-  painted[id] = key;
-  return true;
-}
-
-function square(g, x, y, size, kind) {
-  g.fillStyle = COLORS[kind % GHOST];
-  g.fillRect(x + 1, y + 1, size - 2, size - 2);
-  if (kind > GHOST) {
-    g.fillStyle = "#1b1d1f";
-    g.fillRect(x + 4, y + 4, size - 8, size - 8);
-  }
-  if (kind === BOMB) {
-    g.fillStyle = "#14171a";
-    g.beginPath();
-    g.arc(x + size / 2, y + size / 2, size * 0.36, 0, 2 * Math.PI);
-    g.fill();
-    g.fillStyle = "#ffe066";
-    g.beginPath();
-    g.arc(x + size / 2, y + size / 2, size * 0.17, 0, 2 * Math.PI);
-    g.fill();
-  }
-}
-
-/** One red block per waiting line, from the floor up. */
-function paintMeter(id, lines) {
-  if (!changed(id, [lines])) return;
-  const canvas = $(id);
-  const g = canvas.getContext("2d");
-  const size = canvas.height / METER_LINES;
-  g.clearRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = "#f03e3e";
-  for (let i = 1; i <= Math.min(lines, METER_LINES); i++) g.fillRect(1, canvas.height - i * size + 1, canvas.width - 2, size - 2);
-}
-
-function write(id, text) {
-  if (changed(id, [text])) $(id).textContent = text;
-}
-
-function paintBoard(id, cells, knocked) {
-  if (!changed(id, [knocked, ...cells])) return;
-  const canvas = $(id);
-  const g = canvas.getContext("2d");
-  const size = canvas.width / 10;
-  g.clearRect(0, 0, canvas.width, canvas.height);
-  cells.forEach((kind, i) => square(g, (i % 10) * size, Math.floor(i / 10) * size, size, kind));
-  if (!knocked) return;
-  g.fillStyle = "rgb(0 0 0 / 55%)";
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.font = "900 120px system-ui, sans-serif";
-  g.textAlign = "center";
-  g.lineWidth = 14;
-  g.lineJoin = "round";
-  g.strokeStyle = "#fff";
-  g.fillStyle = "#e03131";
-  g.strokeText("KO", canvas.width / 2, 340);
-  g.fillText("KO", canvas.width / 2, 340);
-}
-
-/** Draws kinds one under the other, each centred in its own box. */
-function paintPieces(id, kinds) {
-  if (!changed(id, kinds)) return;
-  const canvas = $(id);
-  const g = canvas.getContext("2d");
-  const size = 20, box = 75;
-  g.clearRect(0, 0, canvas.width, canvas.height);
-  kinds.forEach((kind, n) => {
-    const bits = wasm.client_shape(kind);
-    const at = [...Array(16).keys()].filter((i) => (bits >> i) & 1).map((i) => [i % 4, i >> 2]);
-    const xs = at.map(([x]) => x), ys = at.map(([, y]) => y);
-    const left = (canvas.width - (Math.min(...xs) + Math.max(...xs) + 1) * size) / 2;
-    const top = n * box + (box - (Math.min(...ys) + Math.max(...ys) + 1) * size) / 2;
-    for (const [x, y] of at) square(g, left + x * size, top + y * size, size, kind);
-  });
-}
-
 function paintSide(view, at, side, nextCount) {
   paintBoard(`${side}s`, view.subarray(at + CELLS, at + CELLS + 200), view[at + KNOCKED]);
-  paintPieces(`${side}-hold`, view.subarray(at + HELD, at + HELD + 1));
-  paintPieces(`${side}-next`, view.subarray(at + NEXT, at + NEXT + nextCount));
+  paintPieces(`${side}-hold`, view.subarray(at + HELD, at + HELD + 1), wasm.client_shape, true);
+  paintPieces(`${side}-next`, view.subarray(at + NEXT, at + NEXT + nextCount), wasm.client_shape);
   paintMeter(`${side}-meter`, view[at + WAITING]);
   write(`${side}-kos`, view[at + KOS]);
-  write(`${side}-sent`, view[at + SENT] + 256 * view[at + SENT + 1]);
+  write(`${side}-sent`, sentBy(view, at));
+}
+
+const sentBy = (view, at) => view[at + SENT] + 256 * view[at + SENT + 1];
+
+/** Shows and sounds what happened since the last frame. */
+function react(phase, view) {
+  const match = view.subarray(MATCH);
+  const was = before;
+  before = { phase, view, game: match[GAME], count: view[2], seconds: match[CLOCK] + 256 * match[CLOCK + 1] };
+  const cues = wasm.client_cues(session);
+  if (phase === "countdown" && before.count !== was?.count) sound("count");
+  if (phase === "playing" && was?.phase === "countdown") sound("go");
+  if (phase === "gameover" && was?.phase !== "gameover") sound(["", "won", "lost", "tied"][match[RESULT]]);
+  if (phase === "playing" && before.seconds !== was?.seconds && before.seconds > 0 && before.seconds <= LAST_SECONDS) sound("hurry");
+  // Boards of different games have nothing to compare.
+  if (was?.game !== before.game || (phase !== "playing" && phase !== "gameover")) return;
+  for (const [cue, name] of CUES) if (cues & cue) sound(name);
+  const rows = (at) => new DataView(view.buffer).getUint32(at + GONE, true);
+  if (cues & CLEARED) sound(`cleared${Math.min(4, rows(OURS).toString(2).replaceAll("0", "").length)}`);
+  for (const [at, us, them] of [[OURS, "our", "their"], [THEIRS, "their", "our"]]) {
+    if (view[at + LOCKS] !== was.view[at + LOCKS] && rows(at)) closeRows(`${us}s`, rows(at));
+    const lines = sentBy(view, at) - sentBy(was.view, at);
+    if (lines > 0) flyLines(`${us}s`, `${them}-meter`, lines);
+    if (view[at + KOS] > was.view[at + KOS]) highlight($(`${us}-kos`));
+  }
+}
+
+function highlight(count) {
+  count.classList.add("hot");
+  setTimeout(() => count.classList.remove("hot"), 1000);
 }
 
 function playingStatus(view) {
@@ -158,9 +130,8 @@ function bannerText(phase, view, match, ourTick) {
   if (phase === "countdown") return [String(view[2]), `Game ${match[GAME]}`];
   if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
   if (phase !== "gameover") return;
-  const lines = (at) => view[at + SENT] + 256 * view[at + SENT + 1];
   const reason = ["Same KOs and same lines. Nobody scores.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
-  const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${lines(OURS)} to ${lines(THEIRS)}`;
+  const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${sentBy(view, OURS)} to ${sentBy(view, THEIRS)}`;
   const headline = ["", "You win!", "You lose", "It's a tie"][match[RESULT]];
   const rematch = ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]];
   return [headline, `${reason}\n${score}${rematch}`];
@@ -188,14 +159,16 @@ function show() {
   const view = bytes(VIEW).slice();
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
+  if (phase === "refused") return backToStart(REFUSALS[view[1]]);
   const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
   const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
   $("game").hidden = !started;
-  $("score").hidden = !started;
+  $("clock").hidden = !started;
   $("keys").hidden = !started;
   if ($("link").value !== location.href) $("link").value = location.href;
+  if (started) react(phase, view);
   const ourTick = numbers.getUint32(4, true);
   let banner;
   if (started) {
@@ -208,11 +181,10 @@ function show() {
     countdown: String(view[2]),
     playing: playingStatus(view),
     gameover: banner?.[0],
-    refused: REFUSALS[view[1]],
     left: "Your friend left the game.",
   }[phase];
-  const ended = phase === "refused" || phase === "left";
-  if (lost && !ended) $("status").textContent = "The connection was lost.";
+  $("again").hidden = !lost && phase !== "left";
+  if (lost && phase !== "left") $("status").textContent = "The connection was lost.";
   else if (status !== undefined && $("status").textContent !== status) $("status").textContent = status;
   Object.assign(document.body.dataset, {
     phase, broken: view[3], ourTick, theirTick: numbers.getUint32(8, true),
@@ -232,19 +204,31 @@ function advance() {
 function frame() {
   advance();
   if (socket) show();
+  paintMoving();
   requestAnimationFrame(frame);
 }
 
 addEventListener("keydown", (e) => {
-  const key = KEYS[e.code];
-  if (!key || $("game").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = actionFor(e.code);
+  if (!key || isOpen() || $("game").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   e.preventDefault();
   if (!e.repeat) wasm.client_key(session, key, 1);
 });
 addEventListener("keyup", (e) => {
-  if (KEYS[e.code]) wasm.client_key(session, KEYS[e.code], 0);
+  const key = actionFor(e.code);
+  if (key) wasm.client_key(session, key, 0);
 });
 addEventListener("blur", () => wasm.client_release(session));
+$("open").onclick = () => {
+  wasm.client_release(session);
+  openSettings();
+};
+onSettings(() => {
+  // A key held while its action changes would otherwise never be let go.
+  wasm.client_release(session);
+  wasm.client_repeat(session, settings.delay, settings.every);
+  $("keys").textContent = ACTIONS.map((a) => `${a.label}: ${keyNames(a.name)}`).join(", ");
+});
 $("create").onclick = () => {
   const n = wasm.client_create(buffer, BUFFER);
   connect(bytes(n).slice());
@@ -253,11 +237,18 @@ $("join").onsubmit = (e) => {
   e.preventDefault();
   join($("code").value);
 };
+$("again").onclick = () => backToStart();
 $("rematch").onclick = () => wasm.client_rematch(session);
 $("copy").onclick = async () => {
   await navigator.clipboard.writeText($("link").value);
   $("copy").textContent = "Copied";
 };
+// A link opened in a tab that already shows the page changes only the address.
+addEventListener("hashchange", () => {
+  const code = location.hash.slice(1);
+  backToStart();
+  if (code) join(code);
+});
 if (location.hash) join(location.hash.slice(1));
 requestAnimationFrame(frame);
 new Worker("/ticker.js").onmessage = advance;

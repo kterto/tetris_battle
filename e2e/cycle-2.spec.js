@@ -1,6 +1,4 @@
-import { test, expect, body, image, bothPlaying, grid } from "./game.js";
-
-const EMPTY = "38,41,44", GHOST = "27,29,31", SQUARE = "255,212,59";
+import { test, expect, body, image, bothPlaying, grid, EMPTY, GHOST, SQUARE } from "./game.js";
 
 const filled = (cells) => cells.flatMap((c, i) => (c === EMPTY || c === GHOST ? [] : [i]));
 const columns = (cells) => filled(cells).map((i) => i % 10);
@@ -57,9 +55,9 @@ const playUntilClear = (page) => page.evaluate(async ([EMPTY, GHOST]) => {
   const painted = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const press = (code) => { for (const t of ["keydown", "keyup"]) dispatchEvent(new KeyboardEvent(t, { code })); };
   const read = () => {
-    const { data } = g.getImageData(0, 0, 300, 600);
+    const { data } = g.getImageData(0, 0, 600, 1200);
     return Array.from({ length: 200 }, (_, i) => {
-      const p = ((Math.floor(i / 10) * 30 + 15) * 300 + (i % 10) * 30 + 15) * 4;
+      const p = ((Math.floor(i / 10) * 60 + 30) * 600 + (i % 10) * 60 + 30) * 4;
       const c = `${data[p]},${data[p + 1]},${data[p + 2]}`;
       return c === EMPTY ? 0 : c === GHOST ? 2 : 1;
     });

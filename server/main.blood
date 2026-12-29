@@ -52,8 +52,14 @@ priv fn load_assets() -> Vec<Asset> needs { std.sys.Fs } fails { std.sys.IoError
     [
         Asset { path: "/", kind: "text/html; charset=utf-8", body: std.sys.Fs.read("web/index.html")? },
         Asset { path: "/style.css", kind: "text/css; charset=utf-8", body: std.sys.Fs.read("web/style.css")? },
+        Asset { path: "/theme.js", kind: js.clone(), body: std.sys.Fs.read("web/theme.js")? },
+        Asset { path: "/settings.js", kind: js.clone(), body: std.sys.Fs.read("web/settings.js")? },
+        Asset { path: "/paint.js", kind: js.clone(), body: std.sys.Fs.read("web/paint.js")? },
+        Asset { path: "/sound.js", kind: js.clone(), body: std.sys.Fs.read("web/sound.js")? },
+        Asset { path: "/dialog.js", kind: js.clone(), body: std.sys.Fs.read("web/dialog.js")? },
         Asset { path: "/app.js", kind: js.clone(), body: std.sys.Fs.read("web/app.js")? },
         Asset { path: "/ticker.js", kind: js, body: std.sys.Fs.read("web/ticker.js")? },
+        Asset { path: "/favicon.svg", kind: "image/svg+xml", body: std.sys.Fs.read("web/favicon.svg")? },
         Asset { path: "/client.wasm", kind: "application/wasm", body: std.sys.Fs.read("build/client.wasm")? },
     ]
 }

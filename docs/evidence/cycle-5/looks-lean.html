@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lean looks</title>
+<style>
+body{margin:0;background:#fff;color:#222;font:15px/1.4 system-ui,sans-serif;text-align:center}
+nav{padding:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+button{font:inherit;padding:7px 14px;border-radius:4px;border:1px solid #888;background:none;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#222;color:#fff;border-color:#222}button:focus-visible{outline:2px solid #2b6cb0;outline-offset:2px}
+canvas{display:block;margin:0 auto;width:min(100vw,calc((100vh - 58px)*1.5));aspect-ratio:3/2}
+</style>
+<nav><button data-l="0">1. Slate</button><button data-l="1">2. Daylight</button><button data-l="2">3. Pine</button><button id="stop">Pause</button></nav>
+<canvas id="c" width="2400" height="1600" role="img" aria-label="Animated sketch of the game"></canvas>
+<script>
+const q=new URLSearchParams(location.search),cv=document.getElementById("c"),g=cv.getContext("2d");
+const S=30,Y=130,US=190,FR=710,LOOP=11;
+const SH=[,[[0,0],[1,0],[2,0],[3,0]],[[0,0],[1,0],[0,1],[1,1]],[[1,0],[0,1],[1,1],[2,1]],[[1,0],[2,0],[0,1],[1,1]],[[0,0],[1,0],[1,1],[2,1]],[[0,0],[0,1],[1,1],[2,1]],[[2,0],[0,1],[1,1],[2,1]]];
+const turn=(s)=>{const m=Math.max(...s.map(c=>c[1]));return s.map(([x,y])=>[m-y,x])};
+const rng=(s)=>()=>(s=(s*48271)%2147483647)/2147483647;
+function build(seed,lo,hi,stop,sloppy){const r=rng(seed),b=Array.from({length:20},()=>Array(10).fill(0));let bag=[];
+ for(let n=0;n<60;n++){if(!bag.length){bag=[1,2,3,4,5,6,7];for(let i=6;i;i--){const j=Math.floor(r()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]]}};const k=bag.pop();let best,bc=1e9;let s=SH[k];
+  for(let t=0;t<4;t++,s=turn(s)){const w=Math.max(...s.map(c=>c[0]));for(let x=lo;x+w<=hi;x++){let y=-1;const ok=(yy)=>s.every(([a,c])=>yy+c<20&&!b[yy+c][x+a]);if(!ok(0))continue;y=0;while(ok(y+1))y++;
+   let holes=0;for(const[a,c]of s){let d=y+c+1;while(d<20&&!b[d][x+a]&&!s.some(([e,f])=>e===a&&y+f===d)){holes++;d++}}
+   const cost=holes*14+(20-y)*1.6+r()*sloppy;if(cost<bc){bc=cost;best=[s,x,y]}}}
+  if(!best)break;for(const[a,c]of best[0])b[best[2]+c][best[1]+a]=k;if(b.findIndex(l=>l.some(Boolean))<=stop)break}
+ return b}
+let ours;for(let i=1;i<4000;i++){ours=build(i*7919,0,8,13,1);if(ours.slice(16).every(l=>l.slice(0,9).every(Boolean)))break}
+const theirs=build(4242,1,9,4,26);
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),ease=(v)=>1-(1-clamp(v))**3,mix=(a,b,t)=>a+(b-a)*t,H=(n)=>{const v=Math.sin(n*127.1)*43758.5;return v-Math.floor(v)};
+
+const BASE=["","#4fb0c6","#e0b84c","#9a7bc0","#6fae75","#d0605e","#5b7fc7","#d98a4e"];
+const LOOKS=[
+ {page:"#2b323b",board:"#1f252c",line:"#272e36",ink:"#e9edf1",soft:"#9aa5b1",junk:"#5d6874",mine:"#e9edf1",dot:"#1f252c",hot:"#d0605e",dim:"rgba(31,37,44,.72)",col:BASE},
+ {page:"#e6e9ec",board:"#ffffff",line:"#f1f3f5",ink:"#23292f",soft:"#66717c",junk:"#b4bcc4",mine:"#23292f",dot:"#ffffff",hot:"#c0413f",dim:"rgba(255,255,255,.76)",col:["","#2f9cb5","#dfae2f","#8560b0","#4f9a58","#c94f4d","#3f68b8","#d3772f"]},
+ {page:"#24403b",board:"#1a302c",line:"#203833",ink:"#eef2ea",soft:"#a3b8b0",junk:"#5b756e",mine:"#eef2ea",dot:"#1a302c",hot:"#e07a5f",dim:"rgba(26,48,44,.72)",col:["","#69b7c4","#e2c05c","#a98bc9","#8cc07a","#d96d62","#6f92d2","#e0975a"]}];
+const text=(s,x,y,n,c,al="left",w=400)=>{g.font=`${w} ${n}px system-ui,-apple-system,"Segoe UI",sans-serif`;g.fontVariantNumeric="tabular-nums";g.textAlign=al;g.textBaseline="alphabetic";g.fillStyle=c;g.fillText(s,x,y)};
+const cell=(x,y,s,c)=>{g.fillStyle=c;g.fillRect(x+.5,y+.5,s-1,s-1)};
+const bomb=(L,x,y)=>{cell(x,y,S,L.mine);g.fillStyle=L.dot;g.beginPath();g.arc(x+15,y+15,6.5,0,7);g.fill()};
+/* Side pieces line up with the text above them. */
+const piece=(L,k,s,x,y,right)=>{const w=Math.max(...SH[k].map(c=>c[0]))+1;for(const[a,b]of SH[k])cell(x+(right?a-w:a)*s,y+b*s,s,L.col[k])};
+const smooth=(v)=>{v=clamp(v);return v*v*(3-2*v)};
+function draw(L,t){
+ g.setTransform(2,0,0,2,0,0);g.fillStyle=L.page;g.fillRect(0,0,1200,800);
+ const cleared=t>1.72,over=t>7.2,fly=(t-1.8)/.55,kos=t>5?5:4,won=over?3:2;
+ const sec=Math.round(83-Math.min(t,5));text(`${sec/60|0}:${String(sec%60).padStart(2,"0")}`,600,86,44,L.ink,"center",500);
+ for(const[x,who]of[[US,0],[FR,1]]){
+  text(who?"Friend":"You",x,Y-16,20,L.ink,"left",600);text(who?"1 game won":`${won} games won`,x+300,Y-16,16,L.soft,"right");
+  g.fillStyle=L.board;g.fillRect(x,Y,300,600);g.fillStyle=L.line;for(let i=1;i<10;i++)g.fillRect(x+i*S-.5,Y,1,600);for(let i=1;i<20;i++)g.fillRect(x,Y+i*S-.5,300,1);
+  const a=x-24;text("Hold",a,Y+14,16,L.soft,"right");piece(L,who?6:3,16,a,Y+28,true);
+  const hot=!who&&t>5&&t<5.8;text("KOs",a,Y+116,16,L.soft,"right");text(String(who?1:kos),a,Y+150,32,hot?L.hot:L.ink,"right",600);
+  text("Lines sent",a,Y+190,16,L.soft,"right");text(String(who?9:cleared?18:14),a,Y+224,32,L.ink,"right",600);
+  const b=x+326;text("Next",b,Y+14,16,L.soft);(who?[2]:[2,7,4,1,5]).forEach((k,i)=>piece(L,k,16,b,Y+28+i*54));
+  if(who&&t<4.05)for(let i=0;i<4;i++)if(fly-i*.12>=1){g.fillStyle=L.hot;g.fillRect(x-10,Y+600-(i+1)*S+1,5,S-2)}
+  g.save();g.beginPath();g.rect(x,Y,300,600);g.clip();
+  if(!who){const drop=cleared?smooth((t-1.72)*6)*4:0;ours.forEach((l,j)=>{if(j>15&&t>1.3)return;l.forEach((k,i)=>k&&cell(x+i*S,Y+(j+drop)*S,S,L.col[k]))});
+   if(t<1.3){const y=t<1.18?Math.floor(t*4.5):16;g.lineWidth=1.5;g.strokeStyle=L.col[1];for(let j=0;j<4;j++)g.strokeRect(x+272.5,Y+(16+j)*S+2.5,S-5,S-5);for(let j=0;j<4;j++)cell(x+270,Y+(y+j)*S,S,L.col[1])}
+   else if(!cleared){const p=smooth((t-1.42)/.3),w=300*(1-p);g.fillStyle=L.ink;for(let j=16;j<20;j++)g.fillRect(x+(300-w)/2,Y+j*S+.5,w,S-1)}
+   if(t>2){const y=Math.min(9,Math.floor((t-2)*1.6));for(const[c,d]of SH[3])cell(x+(4+c)*S,Y+(y+d)*S,S,L.col[3])}}
+  else{const up=smooth((t-4)*6)*4;theirs.forEach((l,j)=>l.forEach((k,i)=>k&&cell(x+i*S,Y+(j-up)*S,S,L.col[k])));if(up)[6,2,8,3].forEach((h,j)=>{for(let i=0;i<10;i++){const y=Y+(20-up+j)*S;i===h?bomb(L,x+i*S,y):cell(x+i*S,y,S,L.junk)}});
+   if(t<4){const y=Math.min(3,Math.floor(t));for(const[c,d]of SH[4])cell(x+(4+c)*S,Y+(y+d-1)*S,S,L.col[4])}
+   if(t>5){g.globalAlpha=smooth((t-5)*5);g.fillStyle=L.dim;g.fillRect(x,Y,300,600);if(!over)text("KO",x+150,Y+325,88,L.ink,"center",700);g.globalAlpha=1}}
+  if(over&&!who){g.globalAlpha=smooth((t-7.2)*4);g.fillStyle=L.dim;g.fillRect(x,Y,300,600);g.globalAlpha=1}
+  g.restore()}
+ /* The four lines themselves travel to the friend's meter. */
+ if(fly>0&&fly<1.4)for(let i=0;i<4;i++){const p=smooth(fly-i*.12);if(p<=0||p>=1)continue;const w=mix(60,5,p);g.globalAlpha=1;g.fillStyle=L.hot;g.fillRect(mix(US+240,FR-10,p),Y+600-(i+1)*S+mix(11,1,p),w,mix(8,S-2,p))}
+ if(over){g.globalAlpha=smooth((t-7.2)*4);g.fillStyle=L.page;g.fillRect(420,300,360,210);text("You win",600,362,44,L.ink,"center",700);text("KOs 5 to 1, lines sent 18 to 9",600,398,18,L.soft,"center");g.fillStyle=L.ink;g.fillRect(525,432,150,46);text("Play again",600,461,18,L.page,"center",600);g.globalAlpha=1}
+}
+let look=+(q.get("look")||1)-1,run=!matchMedia("(prefers-reduced-motion: reduce)").matches&&!q.has("t"),clock=+(q.get("t")||(run?0:5.6)),last=0;
+const buttons=[...document.querySelectorAll("[data-l]")],stop=document.getElementById("stop");
+const sync=()=>{buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===look));stop.textContent=run?"Pause":"Play";draw(LOOKS[look],clock%LOOP)};
+buttons.forEach((b,i)=>b.onclick=()=>{look=i;sync()});stop.onclick=()=>{run=!run;sync()};
+addEventListener("keydown",e=>{if("123".includes(e.key)){look=e.key-1;sync()}});
+function frame(n){if(run){clock+=Math.min(.05,(n-last)/1000);draw(LOOKS[look],clock%LOOP)}last=n;requestAnimationFrame(frame)}sync();requestAnimationFrame(frame);
+</script></html>

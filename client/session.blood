@@ -2,10 +2,23 @@ namespace client
 
 /// How often our moves go to the server.
 pub const REPORT_TICKS: u32 = 3
-/// How long a sideways key is held before it repeats.
+/// How long a sideways key is held before it repeats, unless the player changes it.
 pub const REPEAT_DELAY: u32 = 10
-/// Ticks between repeats, sideways and down.
+/// Ticks between sideways repeats, unless the player changes it. Down always uses this.
 pub const REPEAT_EVERY: u32 = 2
+
+/// Cues, added together. They say what changed on the boards, for the sounds.
+pub const CUE_MOVED: u32 = 1
+pub const CUE_TURNED: u32 = 2
+pub const CUE_HELD: u32 = 4
+pub const CUE_LANDED: u32 = 8
+pub const CUE_CLEARED: u32 = 16
+pub const CUE_SENT: u32 = 32
+/// Garbage is on its way to us.
+pub const CUE_HIT: u32 = 64
+/// We were knocked out, or we knocked out the friend.
+pub const CUE_KNOCKED: u32 = 128
+pub const CUE_SCORED: u32 = 256
 
 @derive(Copy, Eq, Show)
 pub enum Phase { Idle, Waiting, Countdown, Playing, GameOver, Refused(protocol.Refusal), PeerLeft }
@@ -49,6 +62,21 @@ pub struct Session {
     priv sideways_ticks: u32
     priv dropping: bool
     priv dropping_ticks: u32
+    priv repeat_delay: u32
+    priv repeat_every: u32
+    /// Our board and the friend's KOs when `cues` was last asked.
+    priv seen: Seen
+}
+
+@derive(Copy)
+priv struct Seen { piece: core.Piece, held: u8, locks: u32, waiting: u32, sent: u32, kos: u32, their_kos: u32 }
+
+priv const UNSEEN: Seen = Seen { piece: core.Piece { kind: 1, turn: 0, x: 0, y: 0 }, held: 0, locks: 0, waiting: 0, sent: 0, kos: 0, their_kos: 0 }
+
+priv fn look(boards: [core.Board]) -> Seen {
+    if boards.len() < 2 { return UNSEEN }
+    let b = boards[0]
+    Seen { piece: b.piece, held: b.held, locks: b.locks, waiting: b.waiting, sent: b.sent, kos: b.kos, their_kos: boards[1].kos }
 }
 
 pub fn Session.new() -> Session {
@@ -58,6 +86,7 @@ pub fn Session.new() -> Session {
         game: 0, idle: 0
         seat: 0, pending: [], outbox: [], spare: 0
         sideways: [], sideways_ticks: 0, dropping: false, dropping_ticks: 0
+        repeat_delay: REPEAT_DELAY, repeat_every: REPEAT_EVERY, seen: UNSEEN
     }
 }
 
@@ -72,6 +101,7 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
         .Start { ticks, deal } => {
             let (ours, theirs) = if s.seat == 0 { (deal.first, deal.second) } else { (deal.second, deal.first) }
             s.boards = [core.Board.new(ours), core.Board.new(theirs)]
+            s.seen = look(s.boards)
             s.game = deal.game
             s.limit = ticks
             s.result = .None
@@ -134,6 +164,26 @@ pub fn Session.key_up(mut s: Session, action: core.Action) {
     s.sideways.retain({ held => held != action })
 }
 
+/// In ticks. Out-of-range values become the nearest allowed one.
+pub fn Session.set_repeat(mut s: Session, delay: u32, every: u32) {
+    s.repeat_delay = std.num.max(1, std.num.min(delay, core.TICKS_PER_SECOND))
+    s.repeat_every = std.num.max(1, std.num.min(every, core.TICKS_PER_SECOND))
+}
+
+/// What changed on the boards since the last call.
+pub fn Session.cues(mut s: Session) -> u32 {
+    let was = s.seen
+    let now = look(s.boards)
+    s.seen = now
+    let out: u32 = 0
+    if now.locks != was.locks { out |= if s.boards[0].gone > 0 { CUE_CLEARED } else { CUE_LANDED } } else if now.held != was.held { out |= CUE_HELD } else if now.piece.turn != was.piece.turn { out |= CUE_TURNED } else if now.piece.x != was.piece.x { out |= CUE_MOVED }
+    if now.sent > was.sent { out |= CUE_SENT }
+    if now.waiting > was.waiting { out |= CUE_HIT }
+    if now.kos > was.kos { out |= CUE_KNOCKED }
+    if now.their_kos > was.their_kos { out |= CUE_SCORED }
+    out
+}
+
 pub fn Session.release_all(mut s: Session) {
     s.sideways = []
     s.dropping = false
@@ -146,7 +196,7 @@ priv fn Session.newest_sideways(s: Session) -> Option<core.Action> {
 priv fn Session.repeat_keys(mut s: Session) {
     if s.newest_sideways() is .Some(action) {
         s.sideways_ticks += 1
-        if s.sideways_ticks >= REPEAT_DELAY && (s.sideways_ticks - REPEAT_DELAY) % REPEAT_EVERY == 0 { s.press(action) }
+        if s.sideways_ticks >= s.repeat_delay && (s.sideways_ticks - s.repeat_delay) % s.repeat_every == 0 { s.press(action) }
     }
     if s.dropping {
         s.dropping_ticks += 1

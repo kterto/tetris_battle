@@ -3,12 +3,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Block Battle</title>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
-<link rel="icon" href="data:,">
-<h1>Block Battle</h1>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<header>
+  <button id="mute">Sound on</button>
+  <button id="open">Settings</button>
+</header>
 <main>
   <section id="lobby">
-    <button id="create">Create a room</button>
+    <h1>Block Battle</h1>
+    <button id="create" class="main">Create a room</button>
     <form id="join">
       <label for="code">Or enter a room code</label>
       <input id="code" maxlength="6" autocomplete="off" spellcheck="false" required>
@@ -18,44 +23,59 @@
   <section id="invite" hidden>
     <p>Send this link to your friend. The game starts when they open it.</p>
     <input id="link" readonly aria-label="Room link">
-    <button id="copy">Copy link</button>
+    <button id="copy" class="main">Copy link</button>
   </section>
-  <section id="score" hidden>
-    <p class="wins">Games won <b id="our-wins">0</b></p>
-    <p id="clock" role="timer" aria-label="Time left"></p>
-    <p class="wins"><b id="their-wins">0</b> Games won</p>
-  </section>
+  <p id="clock" role="timer" aria-label="Time left" hidden></p>
   <section id="game" hidden>
-    <figure>
-      <figcaption>You</figcaption>
-      <div class="field">
-        <div><h2>Hold</h2><canvas id="our-hold" class="small" width="100" height="75"></canvas>
-          <h2>KOs</h2><p id="our-kos" class="count">0</p>
-          <h2>Lines sent</h2><p id="our-sent" class="count">0</p></div>
-        <canvas id="ours" class="board" width="300" height="600"></canvas>
-        <canvas id="our-meter" class="meter" width="16" height="600"></canvas>
-        <div><h2>Next</h2><canvas id="our-next" class="small" width="100" height="375"></canvas></div>
-      </div>
+    <figure class="field">
+      <figcaption><strong>You</strong> <span class="soft">Games won <b id="our-wins">0</b></span></figcaption>
+      <div class="left"><h2>Hold</h2><canvas id="our-hold" width="128" height="64"></canvas>
+        <h2>KOs</h2><p id="our-kos" class="count">0</p>
+        <h2>Lines sent</h2><p id="our-sent" class="count">0</p></div>
+      <div class="stack"><canvas id="ours" width="600" height="1200"></canvas>
+        <canvas id="our-meter" class="meter" width="10" height="1200"></canvas></div>
+      <div class="right"><h2>Next</h2><canvas id="our-next" width="128" height="520"></canvas></div>
     </figure>
-    <figure>
-      <figcaption>Friend</figcaption>
-      <div class="field">
-        <div><h2>Hold</h2><canvas id="their-hold" class="small" width="100" height="75"></canvas>
-          <h2>KOs</h2><p id="their-kos" class="count">0</p>
-          <h2>Lines sent</h2><p id="their-sent" class="count">0</p></div>
-        <canvas id="theirs" class="board" width="300" height="600"></canvas>
-        <canvas id="their-meter" class="meter" width="16" height="600"></canvas>
-        <div><h2>Next</h2><canvas id="their-next" class="small" width="100" height="75"></canvas></div>
-      </div>
+    <figure class="field">
+      <figcaption><strong>Friend</strong> <span class="soft">Games won <b id="their-wins">0</b></span></figcaption>
+      <div class="left"><h2>Hold</h2><canvas id="their-hold" width="128" height="64"></canvas>
+        <h2>KOs</h2><p id="their-kos" class="count">0</p>
+        <h2>Lines sent</h2><p id="their-sent" class="count">0</p></div>
+      <div class="stack"><canvas id="theirs" width="600" height="1200"></canvas>
+        <canvas id="their-meter" class="meter" width="10" height="1200"></canvas></div>
+      <div class="right"><h2>Next</h2><canvas id="their-next" width="128" height="104"></canvas></div>
     </figure>
+    <canvas id="effects" hidden></canvas>
     <div id="banner" hidden>
       <strong id="headline"></strong>
       <span id="detail"></span>
-      <button id="rematch" hidden>Play again</button>
+      <button id="rematch" class="main" hidden>Play again</button>
     </div>
   </section>
   <p id="status" role="status"></p>
-  <p id="keys" hidden>Arrows move and speed up the fall. Up or X turns right, Z turns left. Space drops. C or Shift holds.</p>
+  <button id="again" class="main" hidden>Back to the start</button>
+  <p id="keys" hidden></p>
 </main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title">Settings</h2>
+  <p id="running" class="soft">The game keeps running while this is open.</p>
+  <fieldset class="themes" id="themes">
+    <legend>Theme</legend>
+    <label data-theme="slate"><i></i><span><input type="radio" name="theme" value="slate"> Slate</span></label>
+    <label data-theme="daylight"><i></i><span><input type="radio" name="theme" value="daylight"> Daylight</span></label>
+    <label data-theme="pine"><i></i><span><input type="radio" name="theme" value="pine"> Pine</span></label>
+  </fieldset>
+  <fieldset>
+    <label class="row">Show a mark on each piece <input type="checkbox" id="marks"></label>
+    <label class="row">Volume <input type="range" id="volume" min="0" max="100" step="5"></label>
+  </fieldset>
+  <fieldset id="bindings"><legend>Keys</legend></fieldset>
+  <fieldset>
+    <legend>Holding a sideways key</legend>
+    <label class="row">Wait before it repeats <span><input type="range" id="delay" min="4" max="20"> <output for="delay" id="delay-ms"></output></span></label>
+    <label class="row">Time between steps <span><input type="range" id="every" min="1" max="6"> <output for="every" id="every-ms"></output></span></label>
+  </fieldset>
+  <div class="end"><button id="reset">Use the defaults</button><button id="close" class="main">Done</button></div>
+</dialog>
 <script type="module" src="/app.js"></script>
 </html>

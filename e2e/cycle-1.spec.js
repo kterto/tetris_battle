@@ -1,4 +1,4 @@
-import { test, expect, body, image, startGame, playing } from "./game.js";
+import { test, expect, body, image, startGame, playing, bothPlaying, grid, EMPTY } from "./game.js";
 
 test("two players join by link and see each other move", async ({ visit }) => {
   const { ada, bob } = await startGame(visit);
@@ -85,4 +85,49 @@ test("a player's game keeps running while their page is hidden", async ({ visit 
     return tick();
   }, { timeout: 8000, intervals: [100] }).toBeGreaterThan(start + 200);
   expect(seen.size).toBeGreaterThan(2);
+});
+
+/** Creates a room here and lets a new friend join it. */
+async function startOver(page, visit) {
+  await page.getByRole("button", { name: "Create a room" }).click();
+  await expect(page.getByLabel("Room link")).toBeVisible();
+  const friend = await visit(await page.getByLabel("Room link").inputValue());
+  await Promise.all([playing(page), playing(friend)]);
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await grid(friend, "#theirs")).slice(180).filter((c) => c !== EMPTY).length).toBeGreaterThan(0);
+}
+
+test("the link of a room that is gone still lets you start a game", async ({ visit }) => {
+  const page = await visit("/#ZZZZZZ");
+  await expect(page.getByRole("status")).toHaveText("That room does not exist.");
+  await expect(page).toHaveURL(/\/$/);
+  await startOver(page, visit);
+});
+
+test("after a friend leaves, you can go back and start again", async ({ visit }) => {
+  const { ada, bob } = await bothPlaying(visit);
+  await bob.close();
+  await expect(ada.getByRole("status")).toHaveText("Your friend left the game.");
+  await ada.getByRole("button", { name: "Back to the start" }).click();
+  await expect(ada.locator("#game")).toBeHidden();
+  await expect(ada.getByRole("status")).toHaveText("");
+  await startOver(ada, visit);
+});
+
+test("after the connection is lost, you can go back to the start", async ({ visit }) => {
+  const { ada } = await bothPlaying(visit);
+  await ada.hangUp();
+  await expect(ada.getByRole("status")).toHaveText("The connection was lost.");
+  await ada.getByRole("button", { name: "Back to the start" }).click();
+  await startOver(ada, visit);
+});
+
+test("opening a link in a tab that already shows the game joins that room", async ({ visit }) => {
+  const ada = await visit();
+  const bob = await visit("/#ZZZZZZ");
+  await expect(bob.getByRole("status")).toHaveText("That room does not exist.");
+  await ada.getByRole("button", { name: "Create a room" }).click();
+  await expect(ada.getByLabel("Room link")).toHaveValue(/#[A-Z2-9]{6}$/);
+  await bob.goto(await ada.getByLabel("Room link").inputValue());
+  await Promise.all([playing(ada), playing(bob)]);
 });

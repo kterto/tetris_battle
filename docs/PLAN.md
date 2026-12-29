@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 4 (`make run`, then http://localhost:8080 in two windows) and the pull request from `cycle-4` is merged. Then start branch `cycle-5` from `main`, first with 2 or 3 sketches of the look for the user to choose from.
+**Next action:** the user plays Cycle 5 and the pull request from `cycle-5` is merged. Then start branch `cycle-6` from `main`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -13,8 +13,8 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
 | 3 | Attack the friend and score KOs | done |
-| 4 | Win a game, play again, and count the games won | built and proven, waiting for the user |
-| 5 | Enjoy it: theme, effects, sound, key settings | not started |
+| 4 | Win a game, play again, and count the games won | done |
+| 5 | Enjoy it: theme, effects, sound, key settings | built and proven, waiting for the user |
 | 6 | Play a friend over the internet | not started |
 | 7 | Use T-spins and back-to-backs | not started |
 | 8 | Survive a refresh or a dropped connection | not started |
@@ -267,7 +267,7 @@ Story: we play a game, see who won, play again, and see how many games each of u
 ### Proof
 
 - [x] All shared proof items except the user check
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 - [x] Two-browser games end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
 - [x] A tie counts for nobody, and games won add up over several games, in two browsers
 - [x] Both screens always show the same result
@@ -275,19 +275,43 @@ Story: we play a game, see who won, play again, and see how many games each of u
 
 ## Cycle 5. Look and feel
 
-Story: it feels like an arcade battle.
+Story: it looks calm and polished, sounds alive, and each of us sets it up our own way.
 
-- [ ] Agree the look with the user from 2 or 3 sketches before building. Keep the reference's layout; use an original name, logo and art
-- [ ] Clear, attack, KO and countdown effects; sounds with a mute button
-- [ ] A more polished, beautiful page, with animations, as the user asked after Cycle 3
-- [ ] A favicon
-- [ ] Settings: change keys, repeat delay and repeat rate, saved in the browser
-- [ ] Reduced-motion support, and pieces that can be told apart without color
+### Design
 
-Proof:
-- [ ] All shared proof items
-- [ ] Drawing holds 60 frames per second during heavy effects, measured on the user's Mac
-- [ ] The user and the friend play a full match and accept v1
+- **The look is lean and sober**, chosen by the user from `docs/evidence/cycle-5/looks-lean.html`: solid flat pieces, plain text, no frames, and motion only where it tells something. They rejected the decorated sketches in `looks.html`.
+- **Three themes, Slate, Daylight and Pine.** Each player picks their own; the friend's screen does not change. Slate is the default. A theme is a set of CSS variables, and the canvases read the same variables.
+- **Effects:** cleared rows become bars that close; each line sent flies to the friend's meter; a KO dims the board and lights the count. With reduced motion, nothing flies or closes.
+- **Blood says what happened, the page shows it.** `Board` keeps how many pieces have locked and which visible rows the last one removed. `Session.cues` compares the boards with the last time it was asked and returns what changed, for the sounds. None of this is in the hash, because it follows from what already is.
+- **Sounds** are short synthesized tones made in the page, so there are no files to load. A mute button and a volume. Browsers allow sound only after a key or click.
+- **Settings** live in the browser's storage: theme, marks on pieces, sound, volume, keys, repeat delay and repeat speed. Anything unreadable falls back to the default. The game keeps running while they are open.
+- **Marks on pieces** are off by default, for players who confuse some of the colors.
+
+### Work, in order
+
+1. What the page needs to know
+   - [x] Core: pieces locked, and rows removed by the last one, also after bombs
+   - [x] Client: cues, and an adjustable repeat delay and speed
+2. The look
+   - [x] Three themes, the lean page, start page and result
+   - [x] Clear, attack and KO effects, and none of the motion when the player asks for less
+   - [x] A favicon
+3. Sound
+   - [x] A sound for everything that happens, with mute and volume
+4. Settings
+   - [x] Theme, marks, sound, keys, repeat delay and speed; saved, with a way back to the defaults
+
+### Proof
+
+- [x] All shared proof items except the user check
+- [x] Each player's theme is their own, changes during play, and survives a reload
+- [x] Every setting works in a real game, and broken saved settings do no harm
+- [x] Each cue makes its own sound, and mute is silent
+- [x] Text and pieces have enough contrast in every theme
+- [x] Drawing holds 60 frames per second during heavy effects, measured on the user's Mac
+- [ ] The user plays it and agrees
+
+The match between the user and the friend moves to Cycle 6, because it needs the internet.
 
 ## Cycle 6. Play over the internet
 
@@ -365,3 +389,7 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Cycle 3 merged. The user chose Cycle 4 next, then the look and sound, so that became Cycle 5; the internet is now Cycle 6, skill moves 7 and bad connections 8. Entries above use the old numbers. Designed Cycle 4.
 - 2026-12-29: Built and proved Cycle 4 on `cycle-4`; see `docs/evidence/cycle-4/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user tried Cycle 4 and corrected the rules: there are no rounds; 5 KOs or 2 minutes end a game, and a match counts games won. They first asked for 3 KOs, then agreed on the 5 seen in V2. Changed on `cycle-4`, with the proof repeated. Next: the user plays it again, then the merge.
+- 2026-12-29: The user accepted and merged Cycle 4. Started Cycle 5 on `cycle-5` with sketches of the look.
+- 2026-12-29: The user rejected three decorated looks and liked all three lean ones, so players can choose their theme. Designed Cycle 5.
+- 2026-12-29: Built and proved Cycle 5 on `cycle-5`; see `docs/evidence/cycle-5/README.md`. Next: the user plays it, then the merge.
+- 2026-12-29: The user could not start a game: a reloaded page with an old room code was a dead end. Fixed on `cycle-5`, together with the same dead end after a game stops. Next: the user confirms, then the merge.

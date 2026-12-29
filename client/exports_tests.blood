@@ -130,3 +130,13 @@ test "the view tells who wants another game" {
     s.ask_rematch()
     assert view(s).view_of()[MATCH + REMATCH] == 3
 }
+
+test "the view carries locked pieces and removed rows for both boards" {
+    let s = fresh()
+    s.boards[0].locks = 258
+    s.boards[0].gone = 0xf0001
+    s.boards[1].locks = 7
+    let v = view(s)
+    assert v.view_of()[OURS + LOCKS] == 2 && v.view_of()[THEIRS + LOCKS] == 7
+    assert std.bytes.load_u32_le(v, OURS + GONE) == 0xf0001 && std.bytes.load_u32_le(v, THEIRS + GONE) == 0
+}
