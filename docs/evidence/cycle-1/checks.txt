@@ -1,0 +1,12 @@
+ok: check
+ok: 0 lint findings
+ok listed=0 picked=45 executed=45 passed=45 failed=0 skipped=0 refused=0
+ok: built client -> build/client.wasm
+ok: built server.main -> build/server
+  ✓  3 e2e/cycle-1.spec.js:81:1 › a wrong code says so (490ms)
+  ✓  1 e2e/cycle-1.spec.js:86:1 › a code can be typed instead of using the link (4.1s)
+  ✓  2 e2e/cycle-1.spec.js:73:1 › a third browser is told the room is full (4.3s)
+  ✓  5 e2e/cycle-1.spec.js:97:1 › closing the tab tells the friend (3.9s)
+  ✓  6 e2e/cycle-1.spec.js:104:1 › the copy button copies the room link (474ms)
+  ✓  4 e2e/cycle-1.spec.js:43:1 › two players join by link and see each other move (7.9s)
+  6 passed (9.3s)
