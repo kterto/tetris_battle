@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user chooses one of the sketches of the look for Cycle 5. Then design and build it on branch `cycle-5`.
+**Next action:** the user chooses one of the three looks in `docs/evidence/cycle-5/looks.html` (open it in a browser). Then design and build it on branch `cycle-5`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
