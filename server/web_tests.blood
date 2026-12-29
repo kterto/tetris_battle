@@ -1,0 +1,40 @@
+namespace server
+
+priv fn assets() -> Vec<Asset> {
+    [Asset { path: "/", kind: "text/html", body: std.bytes.of_str("<p>hi") }, Asset { path: "/a.js", kind: "text/javascript", body: std.bytes.of_str("1") }]
+}
+
+priv fn reply(request: str) -> str {
+    if answer(request, assets()) is .Page(b) { b.to_str() ?? "" } else { "upgraded" }
+}
+
+test "files are served by exact path" {
+    let got = reply("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert got.starts_with("HTTP/1.1 200 OK\r\n") && got.ends_with("\r\n\r\n<p>hi")
+    assert got.contains("Content-Type: text/html\r\n") && got.contains("Content-Length: 5\r\n")
+    assert reply("GET /a.js?v=1 HTTP/1.1\r\nHost: x\r\n\r\n").ends_with("\r\n\r\n1")
+}
+
+test "everything else is not found" {
+    assert reply("GET /../package.blood HTTP/1.1\r\nHost: x\r\n\r\n").starts_with("HTTP/1.1 404 ")
+    assert reply("GET /nope HTTP/1.1\r\nHost: x\r\n\r\n").starts_with("HTTP/1.1 404 ")
+}
+
+test "junk and other methods are refused" {
+    assert reply("hello\r\n\r\n").starts_with("HTTP/1.1 400 ")
+    assert reply("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").starts_with("HTTP/1.1 405 ")
+}
+
+test "a WebSocket request is accepted whatever its letter case" {
+    for name in ["Sec-WebSocket-Key", "sec-websocket-key"] {
+        let request = "GET /play HTTP/1.1\r\nHost: x\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\n$name: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        let assert .Upgrade(b) = answer(request, assets())
+        let text = b.to_str()?
+        assert text.starts_with("HTTP/1.1 101 ") && text.ends_with("\r\n\r\n")
+        assert text.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n")
+    }
+}
+
+test "a WebSocket request without a proper key is refused" {
+    assert reply("GET /play HTTP/1.1\r\nHost: x\r\nConnection: upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: no\r\n\r\n").starts_with("HTTP/1.1 400 ")
+}

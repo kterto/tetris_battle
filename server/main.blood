@@ -1,0 +1,195 @@
+/// One thread, one poll queue. Reads sockets, hands messages to the lobby, writes its letters.
+namespace server
+
+/// Client tokens are their descriptor plus one, which never reaches this.
+priv const LISTENER: u64 = 9223372036854775808
+priv const MAX_MESSAGE: u64 = 4096
+/// A client this far behind on reading is dropped.
+priv const MAX_UNSENT: u64 = 1_048_576
+
+@derive(Copy)
+priv enum Stage { Head, Socket, Closing }
+
+priv struct Conn {
+    inbox: std.bytes.Bytes
+    outbox: std.bytes.Bytes
+    stage: Stage
+}
+
+priv struct Host {
+    poll: std.sys.Poller
+    conns: Map<i32, Conn>
+    lobby: Lobby
+    assets: Vec<Asset>
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Random } {
+    let port = std.num.parse_u64(std.sys.Env.var("PORT") ?? "8080") ?? 0
+    if port == 0 || port > 65535 {
+        std.sys.Stdio.eprintln("PORT must be 1 to 65535")
+        return 1
+    }
+    // Only this machine can connect unless told otherwise.
+    let open_to_all = (std.sys.Env.var("HOST") ?? "127.0.0.1") == "0.0.0.0"
+    try {
+        serve(port.to_u16(), open_to_all, load_assets()?)?
+        ()
+    } catch {
+        e => std.sys.Stdio.eprintln("stopped: $e")
+    }
+    1
+}
+
+priv fn load_assets() -> Vec<Asset> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let js = "text/javascript; charset=utf-8"
+    [
+        Asset { path: "/", kind: "text/html; charset=utf-8", body: std.sys.Fs.read("web/index.html")? },
+        Asset { path: "/style.css", kind: "text/css; charset=utf-8", body: std.sys.Fs.read("web/style.css")? },
+        Asset { path: "/app.js", kind: js, body: std.sys.Fs.read("web/app.js")? },
+        Asset { path: "/client.wasm", kind: "application/wasm", body: std.sys.Fs.read("build/client.wasm")? },
+    ]
+}
+
+priv fn serve(port: u16, open_to_all: bool, move assets: Vec<Asset>)
+    needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Random } fails { std.sys.IoError }
+{
+    let bits: u32 = if open_to_all { 0 } else { 0x7f000001 }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(bits), port), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(), assets }
+    std.sys.Poll.register_fd(mut h.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    std.sys.Stdio.eprintln("http://localhost:$port")
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    while true {
+        let _ = std.sys.Poll.wait(mut h.poll, mut ready, .None)?
+        for ev in ready {
+            if ev.token.raw == LISTENER { h.accept_all(listener) } else {
+                h.on_ready((ev.token.raw - 1).to_i32(), ev.writable, ev.error)
+            }
+        }
+    }
+}
+
+priv fn Host.accept_all(mut h: Host, listener: std.os.Fd) needs { std.sys.Poll, std.sys.Net } {
+    while (try std.sys.Net.accept_nonblocking(listener)).ok() is .Some(client) {
+        let fd = std.os.into_raw(move client)
+        let token = std.sys.Token { raw: fd.to_u64() + 1 }
+        if (try std.sys.Poll.register(mut h.poll, fd, token, std.sys.Interest.of(.Readable))).is_ok() {
+            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), stage: .Head })
+        } else {
+            std.sys.Net.close_quiet(std.os.from_raw(fd))
+        }
+    }
+}
+
+priv fn Host.on_ready(mut h: Host, fd: i32, writable: bool, error: bool) needs { std.sys.Poll, std.sys.Net, std.sys.Random } {
+    let .Some(c) = h.conns.remove(fd) else { return }
+    let letters: Vec<Letter> = []
+    let open = !error && (writable || c.fill(fd))
+    if open { open = c.take(fd, mut h.lobby, h.assets, mut letters) }
+    h.settle(fd, move c, open, mut letters)
+    // Settling a peer can add letters, so the end is checked every time.
+    let i: u64 = 0
+    while i < letters.len() {
+        let to = letters[i].to.to_i32()
+        let bytes = letters[i].message.encode()
+        i += 1
+        let .Some(peer) = h.conns.remove(to) else { continue }
+        http.ws_encode_frame_into(mut peer.outbox, true, http.WS_OPCODE_BINARY, bytes, .None)
+        h.settle(to, move peer, true, mut letters)
+    }
+}
+
+/// Writes what it can, then keeps the connection or closes it.
+priv fn Host.settle(mut h: Host, fd: i32, move c: Conn, open: bool, mut letters: Vec<Letter>) needs { std.sys.Poll, std.sys.Net } {
+    let done = c.stage is .Closing
+    if open && c.drain(fd) && c.outbox.len() <= MAX_UNSENT && !(done && c.outbox.is_empty()) {
+        let interest = std.sys.Interest.of(if c.outbox.is_empty() { .Readable } else { .Writable })
+        if (try std.sys.Poll.modify(mut h.poll, fd, std.sys.Token { raw: fd.to_u64() + 1 }, interest)).is_ok() {
+            h.conns.insert(fd, move c)
+            return
+        }
+    }
+    letters.append_move(h.lobby.leave(fd.to_u64()))
+    std.sys.Poll.deregister(mut h.poll, fd) ?? ()
+    std.sys.Net.close_quiet(std.os.from_raw(fd))
+}
+
+/// One read. False when the other side is gone.
+priv fn Conn.fill(mut c: Conn, fd: i32) -> bool needs { std.sys.Net } {
+    let sock = std.os.from_raw(fd)
+    let open = try { std.sys.Net.recv_upto(sock, mut c.inbox, 16_384)? > 0 } catch { e => is_busy(e) }
+    let _ = std.os.into_raw(move sock)
+    open
+}
+
+priv fn Conn.drain(mut c: Conn, fd: i32) -> bool needs { std.sys.Net } {
+    let sock = std.os.from_raw(fd)
+    let sent: u64 = 0
+    let open = true
+    while open && sent < c.outbox.len() {
+        match try std.sys.Net.send_from(sock, c.outbox, sent) {
+            .Ok(n) => sent += n
+            .Err(e) => {
+                open = is_busy(e)
+                break
+            }
+        }
+    }
+    let _ = std.os.into_raw(move sock)
+    c.outbox.consume(sent)
+    open
+}
+
+priv fn is_busy(e: std.sys.IoError) -> bool {
+    match e.kind {
+        .WouldBlock => true
+        .Other(code) => code == std.os.EINTR
+        _ => false
+    }
+}
+
+/// Handles everything whole in the inbox. False when the connection must end now.
+priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, assets: Vec<Asset>, mut letters: Vec<Letter>) -> bool needs { std.sys.Random } {
+    if c.stage is .Head {
+        let scanned: u64 = 0
+        let .Some(end) = (try http.scan_head(c.inbox, mut scanned)).ok() else { return c.inbox.len() <= 16_384 }
+        match answer(c.inbox.view_range(0, end), assets) {
+            .Page(b) => {
+                c.outbox.push_bytes(b)
+                c.stage = .Closing
+            }
+            .Upgrade(b) => {
+                c.outbox.push_bytes(b)
+                c.stage = .Socket
+            }
+        }
+        c.inbox.consume(end)
+    }
+    while c.stage is .Socket {
+        match http.ws_decode_frame(c.inbox, MAX_MESSAGE) {
+            .Incomplete => break
+            .Frame { frame, consumed } => {
+                c.inbox.consume(consumed)
+                // Browsers always mask, and our messages always fit one frame.
+                if !frame.masked || !frame.fin { return false }
+                if frame.opcode == http.WS_OPCODE_BINARY {
+                    let .Some(fresh) = draw() else { return false }
+                    letters.append_move(lobby.receive(fd.to_u64(), frame.payload, fresh))
+                } else if frame.opcode == http.WS_OPCODE_PING {
+                    http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_PONG, frame.payload, .None)
+                } else if frame.opcode != http.WS_OPCODE_PONG {
+                    return false
+                }
+            }
+            _ => return false
+        }
+    }
+    true
+}
+
+priv fn draw() -> Option<Fresh> needs { std.sys.Random } {
+    let .Some(b) = (try std.sys.Random.bytes(24)).ok() else { return .None }
+    .Some(Fresh { code: std.bytes.load_u64_le(b, 0), first: std.bytes.load_u64_le(b, 8), second: std.bytes.load_u64_le(b, 16) })
+}

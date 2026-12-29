@@ -1,0 +1,52 @@
+/// Answers one HTTP request head: a file of the page, or the switch to WebSocket.
+namespace server
+
+pub struct Asset {
+    pub path: str
+    pub kind: str
+    pub body: Vec<u8>
+}
+
+pub enum Answer {
+    /// Send these bytes, then close.
+    Page(std.bytes.Bytes)
+    /// Send these bytes, then speak WebSocket.
+    Upgrade(std.bytes.Bytes)
+}
+
+/// `head` ends with its blank line. The page only loads its own files, so it may ask for nothing else.
+pub fn answer(head: [u8], assets: Vec<Asset>) -> Answer {
+    let .Some(h) = (try http.parse_head(head, head.len())).ok() else { return problem("400 Bad Request") }
+    if h.is_upgrade() {
+        let accept = http.websocket_accept_key(header(head, h, "Sec-WebSocket-Key"))
+        if accept.is_empty() { return problem("400 Bad Request") }
+        let out = std.bytes.Bytes.new()
+        out.push_str("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+        return .Upgrade(move out)
+    }
+    if h.method != .Get { return problem("405 Method Not Allowed") }
+    let start = h.target.off.to_u64()
+    let path = std.bytes.to_str(head[start..start + h.path_len.to_u64()]) ?? ""
+    for a in assets {
+        if a.path == path { return page("200 OK", a.kind, a.body) }
+    }
+    problem("404 Not Found")
+}
+
+priv fn header(head: [u8], h: http.RequestHead, name: str) -> str {
+    let .Some(at) = (try http.header(head, h, name)).ok() else { return "" }
+    let start = at.off.to_u64()
+    std.bytes.to_str(head[start..start + at.len.to_u64()]) ?? ""
+}
+
+priv fn problem(status: str) -> Answer { page(status, "text/plain", status) }
+
+priv fn page(status: str, kind: str, body: [u8]) -> Answer {
+    let out = std.bytes.Bytes.with_capacity(body.len() + 512)
+    out.push_str("HTTP/1.1 $status\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\n")
+    out.push_str("Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n")
+    out.push_str("Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; frame-ancestors 'none'\r\n")
+    out.push_str("Connection: close\r\n\r\n")
+    out.push_bytes(body)
+    .Page(move out)
+}

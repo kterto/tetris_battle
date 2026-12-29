@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Block Battle</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<h1>Block Battle</h1>
+<main>
+  <section id="lobby">
+    <button id="create">Create a room</button>
+    <form id="join">
+      <label for="code">Or enter a room code</label>
+      <input id="code" maxlength="6" autocomplete="off" spellcheck="false" required>
+      <button>Join</button>
+    </form>
+  </section>
+  <section id="invite" hidden>
+    <p>Send this link to your friend. The game starts when they open it.</p>
+    <input id="link" readonly aria-label="Room link">
+    <button id="copy">Copy link</button>
+  </section>
+  <section id="game" hidden>
+    <figure><figcaption>You</figcaption><canvas id="ours" width="300" height="600"></canvas></figure>
+    <figure><figcaption>Friend</figcaption><canvas id="theirs" width="300" height="600"></canvas></figure>
+  </section>
+  <p id="status" role="status"></p>
+  <p id="keys" hidden>Left and right arrows move. Space drops.</p>
+</main>
+<script type="module" src="/app.js"></script>
+</html>

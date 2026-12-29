@@ -81,7 +81,7 @@ test "a board that does not match the moves ends the game" {
     lie.hash = 1
     let got = send(mut l, 1, .Played(move lie))
     assert got == [Letter { to: 1, message: .Refused(.BadMessage) }, Letter { to: 2, message: .PeerLeft }]
-    assert send(mut l, 2, .Played(played(22, 5))) == refused(2, .BadMessage)
+    assert send(mut l, 2, .Played(played(22, 5))).len() == 0
 }
 
 test "a huge jump in time is refused" {
@@ -95,7 +95,6 @@ test "a huge jump in time is refused" {
 test "junk, and moves without a game, are refused" {
     let l = Lobby.new()
     assert l.receive(9, [77, 1, 2], fresh(1)) == refused(9, .BadMessage)
-    assert send(mut l, 9, .Played(played(11, 1))) == refused(9, .BadMessage)
     let _ = send(mut l, 1, .Create)
     assert send(mut l, 1, .Played(played(11, 1))) == refused(1, .BadMessage)
 }
@@ -114,4 +113,11 @@ test "leaving tells the other player and closes the room" {
     assert l.leave(1) == [Letter { to: 2, message: .PeerLeft }]
     assert l.leave(2).len() == 0
     assert send(mut l, 3, .Join(code)) == refused(3, .UnknownRoom)
+}
+
+test "moves still on their way when the room closes are ignored" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let _ = l.leave(1)
+    assert send(mut l, 2, .Played(played(22, 5))).len() == 0
 }

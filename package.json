@@ -1,0 +1,9 @@
+{
+  "name": "block-battle-tests",
+  "private": true,
+  "description": "Two-browser tests only. The game itself needs no Node.",
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

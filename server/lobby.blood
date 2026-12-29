@@ -40,6 +40,8 @@ pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<
         .Create => l.create(from, fresh)
         .Join(code) => l.join(from, code, fresh)
         .Played(log) => {
+            // The room can close while a report is on its way.
+            if !l.seated.contains(from) { return [] }
             if (try l.play(from, log)).ok() is .Some(peer) {
                 return [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
             }
