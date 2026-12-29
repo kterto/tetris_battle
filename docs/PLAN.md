@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 5 and the pull request from `cycle-5` is merged. Then start branch `cycle-6` from `main`.
+**Next action:** continue Cycle 6 on branch `cycle-6`, in the order listed there.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -14,8 +14,8 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 2 | Play the full falling-block game side by side | done |
 | 3 | Attack the friend and score KOs | done |
 | 4 | Win a game, play again, and count the games won | done |
-| 5 | Enjoy it: theme, effects, sound, key settings | built and proven, waiting for the user |
-| 6 | Play a friend over the internet | not started |
+| 5 | Enjoy it: theme, effects, sound, key settings | done |
+| 6 | Play a friend over the internet | in progress |
 | 7 | Use T-spins and back-to-backs | not started |
 | 8 | Survive a refresh or a dropped connection | not started |
 
@@ -309,7 +309,7 @@ Story: it looks calm and polished, sounds alive, and each of us sets it up our o
 - [x] Each cue makes its own sound, and mute is silent
 - [x] Text and pieces have enough contrast in every theme
 - [x] Drawing holds 60 frames per second during heavy effects, measured on the user's Mac
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 
 The match between the user and the friend moves to Cycle 6, because it needs the internet.
 
@@ -317,14 +317,48 @@ The match between the user and the friend moves to Cycle 6, because it needs the
 
 Story: I send my friend a real link and we play from different homes.
 
-- [ ] Release build for Linux, run in a container, with a health check and automatic restart
-- [ ] Limits on message size, message rate and open rooms; unused rooms expire
-- [ ] Compare hosts that support WebSockets and one long-running process, and show the user current prices
-- [ ] **Stop. The user picks the host, creates the account and approves the deploy**
-- [ ] Deploy, and write the steps in `docs/DEPLOY.md`
+### Design
 
-Proof:
-- [ ] All shared proof items
+- **Where it runs, chosen by the user:** the game server on one of their always-free Oracle machines (Ampere, ARM) managed with Coolify; the page on Netlify.
+- **The page can live apart from the server.** `make site SERVER=https://...` writes the finished page to `build/site`, with the server's address in it and a `_headers` file whose security policy allows only that server. With no address the page talks to the server it came from, so `make run` works as before, and the server alone is still a complete game.
+- **One container, built by Coolify from the repository.** The first stage downloads the pinned Blood for Linux, checks its checksum, and builds. The second holds only the server and the page. It runs without root.
+- **Health:** `GET /health` answers `ok`. Docker restarts the server if it exits. A restart ends the games in progress.
+- **HTTPS** ends at Coolify's proxy. The page is on HTTPS, so its connection must be too; that needs a name for the server, which the user picks at deploy time.
+- **Limits.** All players arrive through the proxy, so limits are per connection and in total, not per address. One determined person could still fill the server; that would stop new games, not harm anyone.
+
+| Limit | Value |
+|---|---|
+| Message size | 4 KB, since Cycle 1 |
+| Messages | 60 per second on average, 600 in a burst. The game sends 20, and a 10-second stall delivers 200 at once |
+| Open rooms | 200, then new ones are refused with a clear message |
+| Connections | 1,000 |
+| Room waiting for a friend, or showing a result | Closes after 30 minutes with a clear message |
+| Game in which both players went silent | Closes after 10 seconds, like when one does |
+| Connection that sends no complete request | 10 seconds |
+| Connection that belongs to no room | 60 seconds |
+
+- **Pings.** The server pings each player every 20 seconds, because proxies cut quiet connections and a waiting player sends nothing. No sign of life for 60 seconds ends the connection.
+
+### Work, in order
+
+1. Limits
+   - [ ] Server: most rooms, expiring rooms, and games where both went silent
+   - [ ] Server: message rate, most connections, slow requests, pings and dead connections
+   - [ ] Client: clear messages for "busy" and "expired"
+2. Ready to deploy
+   - [ ] Server: `/health`
+   - [ ] Page and server on different addresses
+   - [ ] Container for ARM Linux, with a health check
+   - [ ] `docs/DEPLOY.md`, steps for Coolify and Netlify
+3. Deploy
+   - [ ] **Stop. The user picks the server's address and deploys, or approves each deploy step**
+
+### Proof
+
+- [ ] All shared proof items except the user check
+- [ ] The browser tests pass against the Linux container
+- [ ] The browser tests pass with page and server on different addresses, under the security policy Netlify will send
+- [ ] Hostile connections cannot stop the server or grow its memory without end
 - [ ] The two-browser test passes against the public address
 - [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
 
@@ -393,3 +427,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user rejected three decorated looks and liked all three lean ones, so players can choose their theme. Designed Cycle 5.
 - 2026-12-29: Built and proved Cycle 5 on `cycle-5`; see `docs/evidence/cycle-5/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user could not start a game: a reloaded page with an old room code was a dead end. Fixed on `cycle-5`, together with the same dead end after a game stops. Next: the user confirms, then the merge.
+- 2026-12-29: The user merged Cycle 5. They chose Coolify on their Oracle ARM machine for the server and Netlify for the page. Designed Cycle 6.
