@@ -24,7 +24,7 @@ pub enum FromClient {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Refusal { UnknownRoom, RoomFull, BadMessage }
+pub enum Refusal { UnknownRoom, RoomFull, BadMessage, TooLate }
 
 @derive(Eq, Show)
 pub enum FromServer {
@@ -76,7 +76,7 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
         }
         .Refused(why) => {
             out.push_byte(2)
-            out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3 })
+            out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
         }
         .Start { first, second } => {
             out.push_byte(3)
@@ -104,7 +104,7 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
             if seat > 1 { fail Malformed {} }
             .Seated { seat, code: r.code(b)? }
         }
-        2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, _ => fail Malformed {} })
+        2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, 4 => .TooLate, _ => fail Malformed {} })
         3 => {
             let first = r.u64(b)?
             .Start { first, second: r.u64(b)? }

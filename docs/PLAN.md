@@ -25,7 +25,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 2. Work on one cycle at a time, in order. Do not start the next until every proof box is checked.
 3. Use TDD for each behavior box. Write the test, run it, see it fail for the expected reason, write the least code that passes, then refactor.
 4. Check a box only when it is true now. A behavior box needs a passing test. A proof box needs its evidence in `docs/evidence/cycle-N/`.
-5. Commit after each green behavior.
+5. Work on a branch named `cycle-N`, made from an up-to-date `main`. Commit after each green behavior. When every proof box except the user check is ticked, push the branch and open a pull request to `main`. It is merged after the user has played the cycle and agrees.
 6. Before ending a session, update the status table, the next action and the session log.
 7. If a rule here turns out wrong, change it here first, then in the tests.
 

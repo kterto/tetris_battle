@@ -112,3 +112,42 @@ test("a KO shows on both screens, counts once, and the friend plays on", async (
   await expect(ada.locator("#their-kos")).toHaveText("0");
   for (const page of [ada, bob]) await inStep(page);
 });
+
+const ATTACKED = 6, PLAYED = 3;
+const LATE = "The game stopped because one player was out of contact for 10 seconds.";
+const shrink = (message) => {
+  const changed = Buffer.from(message);
+  if (changed[0] === ATTACKED) changed.writeUInt16LE(1, 1);
+  return changed;
+};
+let silent = false;
+const cheats = [
+  { name: "hides an attack", tamper: { toPage: (m) => (m[0] === ATTACKED ? null : m) }, ends: LATE },
+  { name: "shrinks an attack", tamper: { toPage: shrink }, ends: "Your friend left the game." },
+  { name: "goes silent when attacked", tamper: { toPage: (m) => { silent ||= m[0] === ATTACKED; return m; }, toServer: (m) => (silent && m[0] === PLAYED ? null : m) }, ends: LATE },
+];
+for (const { name, tamper, ends } of cheats) {
+  test(`a tampered client that ${name} is stopped by the server`, async ({ visit }) => {
+    const { ada, bob } = await bothPlaying(visit, tamper);
+    await play(ada, ADA_FOUR);
+    await expect(ada.getByRole("status")).toHaveText(ends, { timeout: 13_000 });
+    await expect(body(bob)).toHaveAttribute("data-phase", "refused");
+  });
+}
+
+test("an honest game survives a 5-second stall in the middle of an attack", async ({ visit }) => {
+  const { ada, bob } = await bothPlaying(visit);
+  bob.stall(5000);
+  await play(ada, ADA_FOUR);
+  await expect(ada.locator("#our-sent")).toHaveText("4");
+  await play(bob, "0:0");
+  const tick = async (page, name) => Number(await body(page).getAttribute(name));
+  await ada.waitForTimeout(3000);
+  expect(await meterLit(bob)).toBe(false);
+  await expect.poll(() => meterLit(bob), { timeout: 6000 }).toBe(true);
+  await play(bob, "0:3");
+  await expect.poll(() => garbageRows(bob, "#ours")).toBe(4);
+  await expect.poll(() => garbageRows(ada, "#theirs")).toBe(4);
+  await expect.poll(async () => (await tick(bob, "data-our-tick")) - (await tick(ada, "data-their-tick"))).toBeLessThan(60);
+  for (const page of [ada, bob]) await inStep(page);
+});

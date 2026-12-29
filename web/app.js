@@ -1,6 +1,7 @@
 // Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
 const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left"];
-const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched."];
+const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
+  "The game stopped because one player was out of contact for 10 seconds."];
 const KEYS = {
   ArrowLeft: 1, ArrowRight: 2, Space: 3, ArrowDown: 4, ArrowUp: 5, KeyX: 5, KeyZ: 6,
   KeyC: 7, ShiftLeft: 7, ShiftRight: 7,

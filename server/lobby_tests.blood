@@ -1,8 +1,15 @@
 namespace server
 
-priv fn fresh(n: u64) -> Fresh { Fresh { code: n, first: 11, second: 22 } }
+priv fn fresh(n: u64) -> Fresh { Fresh { now_ms: 0, code: n, first: 11, second: 22 } }
 
-priv fn send(mut l: Lobby, from: u64, m: protocol.FromClient) -> Vec<Letter> { l.receive(from, m.encode(), fresh(5)) }
+/// Rooms fill at time 0. Moves arrive one second after the countdown.
+priv fn send(mut l: Lobby, from: u64, m: protocol.FromClient) -> Vec<Letter> {
+    send_at(mut l, if m is .Played(_) { 4_000 } else { 0 }, from, m)
+}
+
+priv fn send_at(mut l: Lobby, now_ms: u64, from: u64, m: protocol.FromClient) -> Vec<Letter> {
+    l.receive(from, m.encode(), Fresh { now_ms, ..fresh(5) })
+}
 
 /// Connections 1 and 2 in one room, and its code.
 priv fn pair(mut l: Lobby) -> str {
@@ -135,7 +142,7 @@ priv fn loaded(mut l: Lobby, code: str, seat: u64) -> core.Board {
     for y in core.ROWS - 4..core.ROWS { for x in 0..core.COLS { if x != 5 { b.cells[(y * core.COLS + x).to_u64()] = 1 } } }
     b.piece = core.Piece { kind: 1, turn: 1, x: 3, y: 19 }
     if l.rooms.remove(code) is .Some(room) {
-        room.boards[seat] = b.clone()
+        room.seats[seat].board = b.clone()
         l.rooms.insert(code.clone(), move room)
     }
     b
@@ -152,4 +159,117 @@ test "a four-row clear sends four lines to the other player, once" {
     ]
     let quiet = report(mut b, [])
     assert send(mut l, 1, .Played(quiet.clone())) == [Letter { to: 2, message: .PeerPlayed(quiet.clone()) }]
+}
+
+priv fn drops(tick: u32) -> core.PlayerEvent { core.PlayerEvent { tick, what: .Did(.HardDrop) } }
+
+priv fn hit(tick: u32, lines: u16) -> core.PlayerEvent { core.PlayerEvent { tick, what: .Attacked(lines) } }
+
+/// A room where player 1 has just sent four lines to player 2.
+priv fn attacked_room() -> Lobby {
+    let l = Lobby.new()
+    let code = pair(mut l)
+    let b = loaded(mut l, code, 0)
+    let _ = send(mut l, 1, .Played(report(mut b, [drops(0)])))
+    l
+}
+
+priv fn cheated(got: [Letter]) -> bool { got.len() > 0 && got[0] == Letter { to: 2, message: .Refused(.BadMessage) } }
+
+test "an attack is accepted once, exactly as it was sent" {
+    let l = attacked_room()
+    let b = core.Board.new(22)
+    assert send(mut l, 2, .Played(report(mut b, [hit(1, 4)]))).len() == 1
+    assert cheated(send(mut l, 2, .Played(report(mut b, [hit(4, 4)]))))
+}
+
+test "a smaller, larger or invented attack ends the game" {
+    for lines in [1u16, 3, 5] {
+        let l = attacked_room()
+        assert cheated(send(mut l, 2, .Played(report(mut core.Board.new(22), [hit(1, lines)]))))
+    }
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    assert cheated(send(mut l, 2, .Played(report(mut core.Board.new(22), [hit(1, 4)]))))
+}
+
+test "two attacks have to be accepted in order" {
+    let l = attacked_room()
+    if l.rooms.remove("FAAAAA") is .Some(room) {
+        room.seats[1].owed.push(Owed { lines: 2, sent_ms: 4_000 })
+        l.rooms.insert("FAAAAA", move room)
+    }
+    assert cheated(send(mut l, 2, .Played(report(mut core.Board.new(22), [hit(1, 2), hit(1, 4)]))))
+}
+
+priv const LATE: [Letter; 2] = [Letter { to: 1, message: .Refused(.TooLate) }, Letter { to: 2, message: .Refused(.TooLate) }]
+
+/// A report from a player who does nothing, up to where the game is at `now_ms`.
+priv fn up_to(mut b: core.Board, now_ms: u64) -> protocol.Log {
+    let upto = ((now_ms - 3_000) * 60 / 1000).to_u32()
+    let ok = try { b.replay([], upto)?; true } catch { core.BadLog {} => false }
+    protocol.Log { upto: if ok { upto } else { 0 }, hash: b.hash(), events: [] }
+}
+
+test "an attack has to be accepted within ten seconds" {
+    let l = Lobby.new()
+    let code = pair(mut l)
+    let a = loaded(mut l, code, 0)
+    let b = core.Board.new(22)
+    assert send(mut l, 1, .Played(report(mut a, [drops(0)]))).len() == 2
+    for second in 5..=14u64 {
+        assert send_at(mut l, second * 1000, 1, .Played(up_to(mut a, second * 1000))).len() == 1
+        assert send_at(mut l, second * 1000, 2, .Played(up_to(mut b, second * 1000))).len() == 1
+    }
+    assert send_at(mut l, 14_100, 2, .Played(up_to(mut b, 14_100))) == LATE
+}
+
+test "a silent player is noticed by the other one's reports" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let b = core.Board.new(11)
+    for second in 4..=13u64 { assert send_at(mut l, second * 1000, 1, .Played(up_to(mut b, second * 1000))).len() == 1 }
+    assert send_at(mut l, 13_100, 1, .Played(up_to(mut b, 13_100))) == LATE
+    assert send_at(mut l, 13_200, 2, .Played(up_to(mut core.Board.new(22), 13_000))).len() == 0
+}
+
+test "a player in slow motion falls too far behind" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let b = core.Board.new(11)
+    let friend = core.Board.new(22)
+    let refused_at: u64 = 0
+    for second in 4..40u64 {
+        let got = send_at(mut l, second * 1000, 1, .Played(up_to(mut b, 3_000 + (second - 3) * 500)))
+        let theirs = send_at(mut l, second * 1000, 2, .Played(up_to(mut friend, second * 1000)))
+        if (got == LATE || theirs == LATE) && refused_at == 0 { refused_at = second }
+    }
+    assert refused_at == 24
+}
+
+test "a player who catches up after nine seconds plays on" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let b = core.Board.new(22)
+    assert send_at(mut l, 4_000, 2, .Played(up_to(mut b, 4_000))).len() == 1
+    let step: u64 = 4_050
+    while step <= 13_000 {
+        assert send_at(mut l, 13_000, 2, .Played(up_to(mut b, step))).len() == 1
+        step += 50
+    }
+}
+
+test "nobody can play faster than the clock" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let b = core.Board.new(22)
+    // Half a second early is allowed for clocks that differ a little.
+    assert send_at(mut l, 5_000, 2, .Played(up_to(mut b, 5_500))).len() == 1
+    assert cheated(send_at(mut l, 5_100, 2, .Played(up_to(mut b, 5_700))))
+}
+
+test "nobody can play during the countdown" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    assert cheated(send_at(mut l, 1_000, 2, .Played(played(22, 3))))
 }

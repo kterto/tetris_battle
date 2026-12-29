@@ -93,12 +93,12 @@ pub fn view(s: Session) -> std.bytes.Bytes {
         .Waiting => (1, 0)
         .Countdown => (2, 0)
         .Playing => (3, 0)
-        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3 })
+        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
         .PeerLeft => (5, 0)
     }
     out.push_byte(phase)
     out.push_byte(refusal)
-    out.push_byte(((s.countdown + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND).to_u8())
+    out.push_byte(((s.countdown + core.TICKS_PER_SECOND - 1) / core.TICKS_PER_SECOND).to_u8())
     out.push_byte(if s.broken { 1 } else { 0 })
     for seat in 0..2u64 { out.push_u32_le(if s.boards.get_view(seat) is .Some(b) { b.tick } else { 0 }) }
     for i in 0..protocol.CODE_LEN { out.push_byte(if i < s.code.len() { s.code.byte(i) } else { ' ' }) }

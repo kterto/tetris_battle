@@ -4,12 +4,15 @@ pub const COLS: i32 = 10
 pub const ROWS: i32 = 40
 /// Rows above this one are hidden.
 pub const TOP: i32 = 20
+pub const TICKS_PER_SECOND: u32 = 60
 pub const TICKS_PER_ROW: u32 = 60
 /// How long a landed piece waits before it locks.
 pub const LOCK_TICKS: u32 = 30
 /// How many times a move or turn can restart that wait.
 pub const MAX_RESTARTS: u32 = 15
 pub const PREVIEW: u64 = 5
+/// How long both players wait before the first piece falls.
+pub const COUNTDOWN_TICKS: u32 = 180
 /// How long a knocked-out board stands still.
 pub const KO_TICKS: u32 = 60
 /// Square values above the seven kinds.
