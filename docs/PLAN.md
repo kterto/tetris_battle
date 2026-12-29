@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** merge the pull request from `cycle-3`. The user decides whether the look and sound (Cycle 8) come before Cycle 4. Then start the next branch from `main`.
+**Next action:** build Cycle 4 on branch `cycle-4`, starting with slice 1.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -13,11 +13,11 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
 | 3 | Attack the friend and score KOs | done |
-| 4 | Win a best-of-3 match and rematch | not started |
-| 5 | Play a friend over the internet | not started |
-| 6 | Use T-spins and back-to-backs | not started |
-| 7 | Survive a refresh or a dropped connection | not started |
-| 8 | Enjoy it: theme, effects, sound, key settings | not started |
+| 4 | Win a best-of-3 match and rematch | in progress |
+| 5 | Enjoy it: theme, effects, sound, key settings | not started |
+| 6 | Play a friend over the internet | not started |
+| 7 | Use T-spins and back-to-backs | not started |
+| 8 | Survive a refresh or a dropped connection | not started |
 
 ## How to work on this plan
 
@@ -56,6 +56,9 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Lines sent | Counts only garbage that gets past cancelling | A |
 | 5 KOs ends the round | V2 ends at once on KO 5 with 0:35 left, and says "you scored 5 KOs" | V |
 | Exact tie | Nobody scores and the round is replayed | A |
+| Clock | Each player gets exactly 2 minutes of play on their own board. A player who finishes first waits for the other | A |
+| Between rounds | The result shows for 4 seconds, then the next countdown starts by itself | A |
+| Leaving in the middle of a match | The match ends with no winner | A |
 | Piece order | Each player gets their own random sequence | V, U |
 | Randomizer | 7-bag, so no long droughts | A |
 | Rotation | SRS with wall kicks | A |
@@ -72,11 +75,11 @@ Attack values. Keep them in one table so they are easy to tune. "Measured" means
 | Triple | 2 | U |
 | Combo bonus. Combo 1 is the 2nd clear in a row | combos 1 to 7: +1, 1, 2, 2, 3, 3, 4 | measured (5, 6, 7, 9, 11, 14, 17, 21) |
 | Combo 8 and above | +4 | A |
-| T-spin double (Cycle 6) | 4 | measured |
-| T-spin single, triple (Cycle 6) | 2, 6 | A |
-| Back-to-back four (Cycle 6) | 6 in total | measured seven times |
-| Back-to-back T-spin (Cycle 6) | +2, to match the four | A |
-| Perfect clear (Cycle 6) | 10 | A |
+| T-spin double (Cycle 7) | 4 | measured |
+| T-spin single, triple (Cycle 7) | 2, 6 | A |
+| Back-to-back four (Cycle 7) | 6 in total | measured seven times |
+| Back-to-back T-spin (Cycle 7) | +2, to match the four | A |
+| Perfect clear (Cycle 7) | 10 | A |
 
 Default keys: left and right move, down soft drop, space hard drop, up or X rotate right, Z rotate left, C or Shift hold.
 
@@ -111,7 +114,7 @@ pub fn Board.hash(b: Board) -> u64
 - The server replays each log with the same `core` code. It alone decides attacks, KOs, the clock and results.
 - For an incoming attack, the client logs the tick at which it received it. Server and client therefore apply it at the same tick, and no rollback is needed.
 - The friend's client replays your log to draw your board.
-- The match is a state machine: `waiting -> countdown -> playing -> roundOver -> matchOver`, plus `paused` in Cycle 7.
+- The match is a state machine: `waiting -> countdown -> playing -> roundOver -> matchOver`, plus `paused` in Cycle 8.
 - Rooms live in memory in one server process. No database or accounts.
 
 ### Checked before choosing this design
@@ -201,7 +204,7 @@ Decisions:
 - **Order inside a lock:** place the piece; set off bombs under it, again and again while it drops onto another; clear full rows; count the combo; cancel; if nothing cleared, land the waiting garbage; check for a top-out; spawn.
 - **KO.** `over` is removed. `Board` gains `waiting`, `streak`, `sent`, `kos` (times knocked out) and `frozen` (ticks left). All of them go into the hash. My KO count is my friend's `kos`. Keys do nothing while frozen. Garbage that arrives while frozen waits for afterwards.
 - **Server time.** The lobby gets the current time with each message, so tests can set it. The server uses Blood's `std.sys.Clock`.
-- **Cheating by not cooperating.** A log may not run more than half a second ahead of the server's clock. A player may be at most 10 seconds behind, both in reporting and in accepting an attack. The friend's reports trigger that check, so silence does not help either. Past the limit the room closes with a clear message. A cheater can still delay garbage by up to 10 seconds. A tighter limit would throw out honest players on a bad connection. Cycle 7 turns this ending into a pause.
+- **Cheating by not cooperating.** A log may not run more than half a second ahead of the server's clock. A player may be at most 10 seconds behind, both in reporting and in accepting an attack. The friend's reports trigger that check, so silence does not help either. Past the limit the room closes with a clear message. A cheater can still delay garbage by up to 10 seconds. A tighter limit would throw out honest players on a bad connection. Cycle 8 turns this ending into a pause.
 - **Scripted browser tests** need known pieces. The server gets a `TEST_SEED` setting, used only by the test runner, and prints a warning when it is on.
 
 ### Work, in order
@@ -241,61 +244,37 @@ Each slice ends green and committed. The game stays playable after every one.
 
 Story: we play best of 3, see who won, and start a rematch.
 
-- [ ] Server: match state machine with every allowed transition, and refusal of the others
-- [ ] Server: 2-minute clock, 5-KO finish, time-up decision, tie replay
-- [ ] Server: first to 2 rounds wins; a rematch starts when both accept
-- [ ] Client: round banner, clock, round wins, win and lose screens, rematch button
+### Design
 
-Proof:
-- [ ] All shared proof items
+- **The clock is the board's own tick.** A round is 7,200 ticks. Both boards must reach exactly that tick before time up is decided, so network delay never costs anyone playing time. A log past the limit is refused. A client that has finished keeps sending empty reports, so a silent friend is still noticed.
+- **The server decides.** After every accepted report: 5 KOs ends the round at once; otherwise, when both boards are at the limit, most KOs wins, then most lines sent, else it is a tie. It tells both players with one `RoundOver` message holding the winner, the final scores and the seeds of the next round. No seeds means the match is over. Both screens show the scores from that message, not their own.
+- **Room states:** `waiting -> playing -> over`, and `over -> playing` when both ask for a rematch. A new round is still `playing`, with a later start time, so the server needs no timer.
+- **Reports carry a round number.** Reports from an earlier round can still be on their way, and are ignored.
+- **The client keeps the finished boards on screen** for the result, while the next round's boards already exist. A friend's first moves can then arrive early without harm.
+- **Round number shown** is rounds won so far plus 1, so a replayed tie keeps its number.
+- `TEST_ROUND_SECONDS` shortens the clock for browser tests, like `TEST_SEED`. The server tells the clients the length.
+
+### Work, in order
+
+1. A round ends
+   - [ ] Protocol: round length, round number, result and next seeds; bad ones are rejected
+   - [ ] Server: 2-minute clock, 5-KO finish, time-up decision, tie replay; stale reports ignored, reports past the limit refused
+   - [ ] Client: clock, round wins, result, then the next round by itself
+2. A match ends
+   - [ ] Server: match state machine with every allowed transition, and refusal of the others
+   - [ ] Server: first to 2 rounds wins; a rematch starts when both accept
+   - [ ] Client: round banner, GO, win and lose screens, rematch button
+
+### Proof
+
+- [ ] All shared proof items except the user check
+- [ ] The user plays it and agrees
 - [ ] Two-browser matches end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
+- [ ] A tie is replayed, and a rematch starts from zero, in two browsers
 - [ ] Both screens always show the same result
+- [ ] Thousands of random matches on the server always finish, with a winner the rules agree with
 
-## Cycle 5. Play over the internet
-
-Story: I send my friend a real link and we play from different homes.
-
-- [ ] Release build for Linux, run in a container, with a health check and automatic restart
-- [ ] Limits on message size, message rate and open rooms; unused rooms expire
-- [ ] Compare hosts that support WebSockets and one long-running process, and show the user current prices
-- [ ] **Stop. The user picks the host, creates the account and approves the deploy**
-- [ ] Deploy, and write the steps in `docs/DEPLOY.md`
-
-Proof:
-- [ ] All shared proof items
-- [ ] The two-browser test passes against the public address
-- [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
-
-## Cycle 6. Skill moves
-
-Story: T-spins and back-to-backs hit harder, and the game names them.
-
-- [ ] Core: T-spin detection, including kicks and cases that must not count
-- [ ] Core: back-to-back and perfect clear, with their resets
-- [ ] Client: labels for each move on both screens
-
-Proof:
-- [ ] All shared proof items
-- [ ] A scripted T-spin double, the move in the reference video, sends 4 lines
-- [ ] The user confirms the attack values feel right, or changes them
-
-## Cycle 7. Survive a bad connection
-
-Story: if one of us refreshes or drops, the match waits and carries on.
-
-- [ ] Server: a private token gives a returning player their seat back
-- [ ] Server: pause both boards and the clock on a drop; forfeit after 30 seconds
-- [ ] Server: rebuild a returning player's boards from the logs
-- [ ] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
-- [ ] Client: handle a background tab, which browsers slow down
-
-Proof:
-- [ ] All shared proof items
-- [ ] Refresh during play: hashes before and after match
-- [ ] Cut the network for 10 seconds, then for more than 30
-- [ ] A link holder without the token cannot take a seat
-
-## Cycle 8. Look and feel
+## Cycle 5. Look and feel
 
 Story: it feels like an arcade battle.
 
@@ -311,6 +290,50 @@ Proof:
 - [ ] Drawing holds 60 frames per second during heavy effects, measured on the user's Mac
 - [ ] The user and the friend play a full match and accept v1
 
+## Cycle 6. Play over the internet
+
+Story: I send my friend a real link and we play from different homes.
+
+- [ ] Release build for Linux, run in a container, with a health check and automatic restart
+- [ ] Limits on message size, message rate and open rooms; unused rooms expire
+- [ ] Compare hosts that support WebSockets and one long-running process, and show the user current prices
+- [ ] **Stop. The user picks the host, creates the account and approves the deploy**
+- [ ] Deploy, and write the steps in `docs/DEPLOY.md`
+
+Proof:
+- [ ] All shared proof items
+- [ ] The two-browser test passes against the public address
+- [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
+
+## Cycle 7. Skill moves
+
+Story: T-spins and back-to-backs hit harder, and the game names them.
+
+- [ ] Core: T-spin detection, including kicks and cases that must not count
+- [ ] Core: back-to-back and perfect clear, with their resets
+- [ ] Client: labels for each move on both screens
+
+Proof:
+- [ ] All shared proof items
+- [ ] A scripted T-spin double, the move in the reference video, sends 4 lines
+- [ ] The user confirms the attack values feel right, or changes them
+
+## Cycle 8. Survive a bad connection
+
+Story: if one of us refreshes or drops, the match waits and carries on.
+
+- [ ] Server: a private token gives a returning player their seat back
+- [ ] Server: pause both boards and the clock on a drop; forfeit after 30 seconds
+- [ ] Server: rebuild a returning player's boards from the logs
+- [ ] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
+- [ ] Client: handle a background tab, which browsers slow down
+
+Proof:
+- [ ] All shared proof items
+- [ ] Refresh during play: hashes before and after match
+- [ ] Cut the network for 10 seconds, then for more than 30
+- [ ] A link holder without the token cannot take a seat
+
 ## Later, not in v1
 
 Items (the three slots in the video), phone support, accounts and rankings, matchmaking with strangers, spectators.
@@ -320,11 +343,11 @@ Items (the three slots in the video), phone support, accounts and rankings, matc
 | Risk | Where it is handled |
 |---|---|
 | Blood is pre-alpha: compiler bugs, few outside answers | Pin 0.0.26, upgrade only on purpose, go or no-go first in Cycle 1. Keep the rules plain so they could be ported |
-| A runtime trap (such as an index out of range) stops the whole server and every match | Validate all input, random-input tests every cycle, automatic restart from Cycle 5 |
+| A runtime trap (such as an index out of range) stops the whole server and every match | Validate all input, random-input tests every cycle, automatic restart from Cycle 6 |
 | Blood's cryptography and TLS are unaudited | HTTPS at the host's proxy. No passwords or personal data in the game |
 | Client and server boards drift apart | Pure core, and hash checks from Cycle 1 |
-| Real internet behaves worse than simulated delay | Deploy in Cycle 5, before polish |
-| Some attack values are assumed | One table, user check in Cycle 6 |
+| Real internet behaves worse than simulated delay | Deploy in Cycle 6, right after the look. The user chose this order |
+| Some attack values are assumed | One table, user check in Cycle 7 |
 | A server restart loses matches in progress | Accepted for v1 |
 
 ## Session log
@@ -340,3 +363,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user confirmed Cycle 2, and it was pushed to GitHub. Planned Cycle 3 in detail. The stills of V1 and V2 showed that bombs in one attack sit in different columns, and that a KO stops the board for about a second. Next: approval, then slice 1.
 - 2026-12-29: The user approved the Cycle 3 plan, and asked for one branch and one pull request per cycle. Built and proved Cycle 3 on `cycle-3`; see `docs/evidence/cycle-3/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user played Cycle 3 and is happy with how it plays. They asked for sound, a favicon, and a more polished look with animations; added to Cycle 8. Next: the merge, and the order of the next cycles.
+- 2026-12-29: Cycle 3 merged. The user chose Cycle 4 next, then the look and sound, so that became Cycle 5; the internet is now Cycle 6, skill moves 7 and bad connections 8. Entries above use the old numbers. Designed Cycle 4.
