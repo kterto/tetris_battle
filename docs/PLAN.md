@@ -392,3 +392,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user accepted and merged Cycle 4. Started Cycle 5 on `cycle-5` with sketches of the look.
 - 2026-12-29: The user rejected three decorated looks and liked all three lean ones, so players can choose their theme. Designed Cycle 5.
 - 2026-12-29: Built and proved Cycle 5 on `cycle-5`; see `docs/evidence/cycle-5/README.md`. Next: the user plays it, then the merge.
+- 2026-12-29: The user could not start a game: a reloaded page with an old room code was a dead end. Fixed on `cycle-5`, together with the same dead end after a game stops. Next: the user confirms, then the merge.

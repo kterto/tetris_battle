@@ -113,7 +113,8 @@ for (const { name, tamper, ends } of cheats) {
     const { ada, bob } = await bothPlaying(visit, tamper);
     await play(ada, ADA_FOUR);
     await expect(ada.getByRole("status")).toHaveText(ends, { timeout: 13_000 });
-    await expect(body(bob)).toHaveAttribute("data-phase", "refused");
+    await expect(body(bob)).toHaveAttribute("data-phase", "idle");
+    await expect(bob.getByRole("button", { name: "Create a room" })).toBeVisible();
   });
 }
 

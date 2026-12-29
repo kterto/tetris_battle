@@ -63,6 +63,12 @@ Each rule was broken on a copy, one at a time.
 
 Two were not caught at first: old colors staying until the next move, and cancelled garbage sounding like a hit. Their tests were made stricter.
 
+## Fixed after the user tried it
+
+The user could not start a game. Their server runs the new version, and a fresh game started there. Reloading a page whose address held a room from before the restart gave "That room does not exist." and nothing to click. The same dead end came after a friend left or the connection dropped. It dates from Cycle 1.
+
+Now a room that cannot be joined brings back the start page with the reason, and an ended game has a "Back to the start" button. A link opened in a tab that already shows the page also works. Four new browser tests fail on the old page and pass on the new one; the whole suite then passed with 41 tests. `checks.txt` is from before this fix.
+
 ## Not covered
 
 - How the sounds feel. A test can only say that they play.

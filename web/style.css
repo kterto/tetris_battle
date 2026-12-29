@@ -60,6 +60,7 @@ figcaption strong { font-size: 20px; font-weight: 600; }
 #detail { display: block; white-space: pre-line; color: var(--soft); }
 #rematch { margin-top: 16px; }
 #status { min-height: 1.5em; margin-top: 12px; text-align: center; font-size: 18px; }
+#again { display: block; margin: 8px auto; }
 #keys { text-align: center; color: var(--soft); font-size: 14px; }
 /* The banner already says it. Screen readers still hear the status. */
 [data-phase="countdown"] #status, [data-phase="gameover"] #status { color: transparent; }

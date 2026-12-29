@@ -7,6 +7,7 @@ export const test = base.extend({
    * Opens a separate browser session whose messages take HOP_MS longer each way.
    * `tamper.toPage` and `tamper.toServer` may change a message, or drop it by returning null.
    * `prepare(page)` runs before the page loads.
+   * `page.hangUp()` cuts the connection.
    * `page.stall(ms)` holds everything back for a while, in order, like a bad connection.
    */
   visit: async ({ browser, baseURL }, use, info) => {
@@ -21,6 +22,7 @@ export const test = base.extend({
       page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
       await page.routeWebSocket("**/play", (client) => {
         const server = client.connectToServer();
+        page.hangUp = () => Promise.all([client.close(), server.close()]);
         const pass = (to, change = (m) => m) => {
           let before = Promise.resolve();
           return (m) => {

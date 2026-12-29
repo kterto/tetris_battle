@@ -1,5 +1,5 @@
 // Glue only: keys, socket and screen. Every rule lives in the WebAssembly module.
-import { ACTIONS, actionFor, keyNames, onSettings } from "./settings.js";
+import { ACTIONS, actionFor, keyNames, onSettings, settings } from "./settings.js";
 import { closeRows, flyLines, paintBoard, paintMeter, paintMoving, paintPieces, write } from "./paint.js";
 import { sound } from "./sound.js";
 import { isOpen, openSettings } from "./dialog.js";
@@ -21,16 +21,19 @@ const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
 const wasm = instance.exports;
 wasm.__wasm_call_ctors?.();
-const session = wasm.client_new();
+let session = wasm.client_new();
 const buffer = wasm.blood_alloc(BUFFER, 16) >>> 0;
 const bytes = (n) => new Uint8Array(wasm.memory.buffer, buffer, n);
 
 let socket;
 let lost = false;
+/** What the last frame showed. */
+let before;
 
 function connect(firstMessage) {
   $("lobby").hidden = true;
   $("status").textContent = "Connecting…";
+  lost = false;
   socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/play`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(firstMessage);
@@ -39,6 +42,23 @@ function connect(firstMessage) {
     wasm.client_receive(session, buffer, data.byteLength);
   };
   socket.onclose = () => { lost = true; };
+}
+
+/** Leaves any room and shows the start page, with the reason if there is one. */
+function backToStart(reason = "") {
+  if (socket) {
+    socket.onopen = socket.onmessage = socket.onclose = null;
+    socket.close();
+  }
+  socket = before = undefined;
+  lost = false;
+  session = wasm.client_new();
+  wasm.client_repeat(session, settings.delay, settings.every);
+  history.replaceState(null, "", "/");
+  for (const id of ["invite", "clock", "game", "keys", "again"]) $(id).hidden = true;
+  $("lobby").hidden = false;
+  $("status").textContent = reason;
+  document.body.dataset.phase = "idle";
 }
 
 function join(code) {
@@ -70,7 +90,6 @@ function paintSide(view, at, side, nextCount) {
 
 const sentBy = (view, at) => view[at + SENT] + 256 * view[at + SENT + 1];
 
-let before;
 /** Shows and sounds what happened since the last frame. */
 function react(phase, view) {
   const match = view.subarray(MATCH);
@@ -140,6 +159,7 @@ function show() {
   const view = bytes(VIEW).slice();
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
+  if (phase === "refused") return backToStart(REFUSALS[view[1]]);
   const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
   const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
@@ -161,11 +181,10 @@ function show() {
     countdown: String(view[2]),
     playing: playingStatus(view),
     gameover: banner?.[0],
-    refused: REFUSALS[view[1]],
     left: "Your friend left the game.",
   }[phase];
-  const ended = phase === "refused" || phase === "left";
-  if (lost && !ended) $("status").textContent = "The connection was lost.";
+  $("again").hidden = !lost && phase !== "left";
+  if (lost && phase !== "left") $("status").textContent = "The connection was lost.";
   else if (status !== undefined && $("status").textContent !== status) $("status").textContent = status;
   Object.assign(document.body.dataset, {
     phase, broken: view[3], ourTick, theirTick: numbers.getUint32(8, true),
@@ -204,7 +223,7 @@ $("open").onclick = () => {
   wasm.client_release(session);
   openSettings();
 };
-onSettings((settings) => {
+onSettings(() => {
   // A key held while its action changes would otherwise never be let go.
   wasm.client_release(session);
   wasm.client_repeat(session, settings.delay, settings.every);
@@ -218,11 +237,18 @@ $("join").onsubmit = (e) => {
   e.preventDefault();
   join($("code").value);
 };
+$("again").onclick = () => backToStart();
 $("rematch").onclick = () => wasm.client_rematch(session);
 $("copy").onclick = async () => {
   await navigator.clipboard.writeText($("link").value);
   $("copy").textContent = "Copied";
 };
+// A link opened in a tab that already shows the page changes only the address.
+addEventListener("hashchange", () => {
+  const code = location.hash.slice(1);
+  backToStart();
+  if (code) join(code);
+});
 if (location.hash) join(location.hash.slice(1));
 requestAnimationFrame(frame);
 new Worker("/ticker.js").onmessage = advance;
