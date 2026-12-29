@@ -273,3 +273,39 @@ test "nobody can play during the countdown" {
     let _ = pair(mut l)
     assert cheated(send_at(mut l, 1_000, 2, .Played(played(22, 3))))
 }
+
+priv const HALF_AN_HOUR: u64 = 1_800_000
+
+test "a full server refuses new rooms until one closes" {
+    let l = Lobby.new()
+    for who in 1..=MAX_ROOMS { assert send(mut l, who, .Create)[0].message is .Seated { .. } }
+    assert send(mut l, 9_000, .Create) == refused(9_000, .Busy)
+    let _ = l.leave(1)
+    assert send(mut l, 9_000, .Create)[0].message is .Seated { .. }
+}
+
+test "a full server still lets friends into rooms that exist" {
+    let l = Lobby.new()
+    let first = send(mut l, 1, .Create)
+    let assert .Seated { seat: 0, code } = first[0].message
+    for who in 2..=MAX_ROOMS { let _ = send(mut l, who, .Create) }
+    assert send(mut l, 9_000, .Join(code.clone())).len() == 3
+}
+
+test "a room closes when no friend comes for half an hour" {
+    let l = Lobby.new()
+    let made = send_at(mut l, 5_000, 1, .Create)
+    let assert .Seated { seat: 0, code } = made[0].message
+    assert l.sweep(5_000 + HALF_AN_HOUR).len() == 0
+    assert l.sweep(5_001 + HALF_AN_HOUR) == refused(1, .Expired)
+    assert send(mut l, 2, .Join(code.clone())) == refused(2, .UnknownRoom)
+    assert send(mut l, 1, .Create)[0].message is .Seated { .. }
+}
+
+test "a game in which both players went silent closes" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    assert l.sweep(13_000).len() == 0
+    assert l.sweep(13_100) == LATE
+    assert l.sweep(13_200).len() == 0
+}

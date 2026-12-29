@@ -122,7 +122,7 @@ pub fn view(s: Session) -> std.bytes.Bytes {
         .Waiting => (1, 0)
         .Countdown => (2, 0)
         .Playing => (3, 0)
-        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
+        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4, .Busy => 5, .Expired => 6 })
         .PeerLeft => (5, 0)
         .GameOver => (6, 0)
     }

@@ -27,6 +27,7 @@ pub fn answer(head: [u8], assets: Vec<Asset>) -> Answer {
     if h.method != .Get { return problem("405 Method Not Allowed") }
     let start = h.target.off.to_u64()
     let path = std.bytes.to_str(head[start..start + h.path_len.to_u64()]) ?? ""
+    if path == "/health" { return page("200 OK", "text/plain", "ok") }
     for a in assets {
         if a.path == path { return page("200 OK", a.kind, a.body) }
     }

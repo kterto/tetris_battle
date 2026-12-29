@@ -6,7 +6,8 @@ import { isOpen, openSettings } from "./dialog.js";
 
 const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
-  "The game stopped because one player was out of contact for 10 seconds."];
+  "The game stopped because one player was out of contact for 10 seconds.",
+  "The server is full. Please try again in a few minutes.", "This room closed because nobody played in it for half an hour."];
 // Where things sit in the view; see client/exports.blood.
 const CODE = 12, OURS = 18, THEIRS = 234, MATCH = 450, VIEW = 460, BUFFER = 4096;
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CELLS = 16;

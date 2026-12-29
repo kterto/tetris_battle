@@ -1,0 +1,66 @@
+/// How long and how fast each connection may talk. Decides only; the caller acts.
+namespace server
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    /// The request has not fully arrived.
+    Head
+    /// WebSocket.
+    Socket
+    /// The answer is on its way out, and then it ends.
+    Closing
+}
+
+@derive(Copy, Eq, Show)
+pub enum Care { Fine, Ping, Drop }
+
+/// The game sends 20 messages a second. A burst holds more than ten seconds of them.
+priv const MESSAGES_PER_SECOND: u64 = 60
+priv const BURST_MS: u64 = 10_000
+priv const MAX_HEAD_MS: u64 = 10_000
+priv const MAX_CLOSING_MS: u64 = 30_000
+/// Proxies cut connections that stay quiet, and a waiting player sends nothing.
+priv const PING_EVERY_MS: u64 = 20_000
+priv const MAX_SILENT_MS: u64 = 60_000
+priv const MAX_ROOMLESS_MS: u64 = 60_000
+
+@derive(Copy)
+pub struct Pulse {
+    pub opened_ms: u64
+    /// When anything at all last arrived.
+    pub heard_ms: u64
+    /// When a game message last arrived.
+    pub spoke_ms: u64
+    priv pinged_ms: u64
+    /// Every message costs its share of a second. This much is paid for up to now.
+    priv paid_ms: u64
+    priv owed: u64
+}
+
+pub fn Pulse.new(now_ms: u64) -> Pulse {
+    Pulse { opened_ms: now_ms, heard_ms: now_ms, spoke_ms: now_ms, pinged_ms: now_ms, paid_ms: now_ms, owed: 0 }
+}
+
+/// Counts one message. False when this connection has sent far too many.
+pub fn Pulse.allows(mut p: Pulse, now_ms: u64) -> bool {
+    // One message costs 1000 and a millisecond pays back 60, so nothing is lost to rounding.
+    let back = (now_ms - p.paid_ms) * MESSAGES_PER_SECOND
+    p.paid_ms = now_ms
+    p.owed -= std.num.min(p.owed, back)
+    if p.owed + 1000 > BURST_MS * MESSAGES_PER_SECOND { return false }
+    p.owed += 1000
+    true
+}
+
+/// What to do about a connection that nothing arrived on just now.
+pub fn Pulse.check(mut p: Pulse, now_ms: u64, stage: Stage, in_room: bool) -> Care {
+    let limit = match stage {
+        .Head => p.opened_ms + MAX_HEAD_MS
+        .Closing => p.opened_ms + MAX_CLOSING_MS
+        .Socket => if in_room { p.heard_ms + MAX_SILENT_MS } else { std.num.min(p.heard_ms + MAX_SILENT_MS, p.spoke_ms + MAX_ROOMLESS_MS) }
+    }
+    if now_ms >= limit { return .Drop }
+    if stage != .Socket || now_ms < std.num.max(p.heard_ms, p.pinged_ms) + PING_EVERY_MS { return .Fine }
+    p.pinged_ms = now_ms
+    .Ping
+}
