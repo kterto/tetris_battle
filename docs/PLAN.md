@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 4 (`make run`, then http://localhost:8080 in two windows) and the pull request from `cycle-4` is merged. Then start branch `cycle-5` from `main`, first with 2 or 3 sketches of the look for the user to choose from.
+**Next action:** the user chooses one of the sketches of the look for Cycle 5. Then design and build it on branch `cycle-5`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -13,8 +13,8 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
 | 3 | Attack the friend and score KOs | done |
-| 4 | Win a game, play again, and count the games won | built and proven, waiting for the user |
-| 5 | Enjoy it: theme, effects, sound, key settings | not started |
+| 4 | Win a game, play again, and count the games won | done |
+| 5 | Enjoy it: theme, effects, sound, key settings | choosing the look |
 | 6 | Play a friend over the internet | not started |
 | 7 | Use T-spins and back-to-backs | not started |
 | 8 | Survive a refresh or a dropped connection | not started |
@@ -267,7 +267,7 @@ Story: we play a game, see who won, play again, and see how many games each of u
 ### Proof
 
 - [x] All shared proof items except the user check
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 - [x] Two-browser games end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
 - [x] A tie counts for nobody, and games won add up over several games, in two browsers
 - [x] Both screens always show the same result
@@ -365,3 +365,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Cycle 3 merged. The user chose Cycle 4 next, then the look and sound, so that became Cycle 5; the internet is now Cycle 6, skill moves 7 and bad connections 8. Entries above use the old numbers. Designed Cycle 4.
 - 2026-12-29: Built and proved Cycle 4 on `cycle-4`; see `docs/evidence/cycle-4/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user tried Cycle 4 and corrected the rules: there are no rounds; 5 KOs or 2 minutes end a game, and a match counts games won. They first asked for 3 KOs, then agreed on the 5 seen in V2. Changed on `cycle-4`, with the proof repeated. Next: the user plays it again, then the merge.
+- 2026-12-29: The user accepted and merged Cycle 4. Started Cycle 5 on `cycle-5` with sketches of the look.
