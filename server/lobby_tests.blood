@@ -28,7 +28,7 @@ priv fn played(seed: u64, upto: u32) -> protocol.Log {
         core.PlayerEvent { tick: 0, what: .Did(.Left) },
         core.PlayerEvent { tick: 0, what: .Did(.HardDrop) },
     ]
-    protocol.Log { upto, hash: b.hash(), events }
+    protocol.Log { round: 1, upto, hash: b.hash(), events }
 }
 
 priv fn refused(to: u64, why: protocol.Refusal) -> Vec<Letter> { [Letter { to, message: .Refused(why) }] }
@@ -48,8 +48,8 @@ test "joining starts the game for both, with one seed each" {
     let got = send(mut l, 2, .Join(code.clone()))
     let want: Vec<Letter> = [
         Letter { to: 2, message: .Seated { seat: 1, code: code.clone() } },
-        Letter { to: 1, message: .Start { first: 11, second: 22 } },
-        Letter { to: 2, message: .Start { first: 11, second: 22 } },
+        Letter { to: 1, message: .Start { ticks: core.ROUND_TICKS, deal: protocol.Deal { round: 1, first: 11, second: 22 } } },
+        Letter { to: 2, message: .Start { ticks: core.ROUND_TICKS, deal: protocol.Deal { round: 1, first: 11, second: 22 } } },
     ]
     assert got == want
 }
@@ -95,7 +95,7 @@ test "a huge jump in time is refused" {
     let l = Lobby.new()
     let _ = pair(mut l)
     let events: Vec<core.PlayerEvent> = []
-    let jump = protocol.Log { upto: std.u32.MAX, hash: 0, events }
+    let jump = protocol.Log { round: 1, upto: std.u32.MAX, hash: 0, events }
     assert send(mut l, 1, .Played(move jump))[0].message == .Refused(.BadMessage)
 }
 
@@ -133,7 +133,7 @@ test "moves still on their way when the room closes are ignored" {
 priv fn report(mut b: core.Board, events: [core.PlayerEvent]) -> protocol.Log {
     let upto = b.tick + 3
     let ok = try { b.replay(events, upto)?; true } catch { core.BadLog {} => false }
-    protocol.Log { upto: if ok { upto } else { 0 }, hash: b.hash(), events: events.to_vec() }
+    protocol.Log { round: 1, upto: if ok { upto } else { 0 }, hash: b.hash(), events: events.to_vec() }
 }
 
 /// A copy of the board with four rows ready to clear, put on the server too.
@@ -208,7 +208,7 @@ priv const LATE: [Letter; 2] = [Letter { to: 1, message: .Refused(.TooLate) }, L
 priv fn up_to(mut b: core.Board, now_ms: u64) -> protocol.Log {
     let upto = ((now_ms - 3_000) * 60 / 1000).to_u32()
     let ok = try { b.replay([], upto)?; true } catch { core.BadLog {} => false }
-    protocol.Log { upto: if ok { upto } else { 0 }, hash: b.hash(), events: [] }
+    protocol.Log { round: 1, upto: if ok { upto } else { 0 }, hash: b.hash(), events: [] }
 }
 
 test "an attack has to be accepted within ten seconds" {

@@ -2,6 +2,7 @@ namespace protocol
 
 priv fn sample_log() -> Log {
     Log {
+        round: 3
         upto: 70_000
         hash: 0xfedcba9876543210
         events: [
@@ -17,15 +18,21 @@ priv fn sample_log() -> Log {
     }
 }
 
+priv fn sample_scores() -> [core.Score; 2] { [core.Score { kos: 5, sent: 300 }, core.Score { kos: 0, sent: 65535 }] }
+
 priv fn client_samples() -> Vec<FromClient> {
-    [.Create, .Join("ABC234"), .Played(sample_log()), .Played(Log { upto: 0, hash: 0, events: [] })]
+    [.Create, .Rematch, .Join("ABC234"), .Played(sample_log()), .Played(Log { round: 1, upto: 0, hash: 0, events: [] })]
 }
 
 priv fn server_samples() -> Vec<FromServer> {
     [
         .Seated { seat: 1, code: "ABC234" },
         .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate),
-        .Start { first: std.u64.MAX, second: 7 },
+        .Start { ticks: 7_200, deal: Deal { round: 255, first: std.u64.MAX, second: 7 } },
+        .RoundOver { winner: .None, scores: sample_scores(), next: .Some(Deal { round: 2, first: 1, second: 2 }) },
+        .RoundOver { winner: .Some(0), scores: sample_scores(), next: .None },
+        .RoundOver { winner: .Some(1), scores: sample_scores(), next: .None },
+        .RematchAsked,
         .PeerPlayed(sample_log()), .PeerLeft, .Attacked(1), .Attacked(65535),
     ]
 }
@@ -57,7 +64,7 @@ test "random bytes never crash the reader" (seed: u64, mut t: std.Tape) {
     for _ in 0..200u64 {
         let junk: Vec<u8> = []
         for _ in 0..t.pick(40) { junk.push(t.pick(256).to_u8()) }
-        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(7).to_u8() }
+        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(9).to_u8() }
         // Whatever is accepted must mean exactly one thing.
         if (try FromClient.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
         if (try FromServer.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
@@ -83,6 +90,6 @@ test "every action has its own number and no other number is one" {
 
 test "an attack of no lines is refused" {
     assert (try FromServer.decode(FromServer.Attacked(0).encode())).is_err()
-    let empty = Log { upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
+    let empty = Log { round: 1, upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
     assert (try FromClient.decode(FromClient.Played(move empty).encode())).is_err()
 }

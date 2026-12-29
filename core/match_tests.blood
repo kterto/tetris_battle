@@ -1,0 +1,33 @@
+namespace core
+
+priv fn at(tick: u32, kos: u32) -> Board {
+    let b = Board.new(1)
+    b.tick = tick
+    b.kos = kos
+    b
+}
+
+test "a round ends at the fifth KO, or when both boards reach the limit" {
+    assert !round_over(at(100, 4), at(200, 4), 7200)
+    assert round_over(at(100, 5), at(200, 0), 7200)
+    assert round_over(at(100, 0), at(200, 5), 7200)
+    assert !round_over(at(7200, 0), at(7199, 0), 7200)
+    assert !round_over(at(7199, 0), at(7200, 0), 7200)
+    assert round_over(at(7200, 0), at(7200, 0), 7200)
+}
+
+test "most KOs wins, then most lines sent, and an exact tie has no winner" {
+    assert winner([Score { kos: 2, sent: 0 }, Score { kos: 1, sent: 50 }]) == .Some(0)
+    assert winner([Score { kos: 0, sent: 9 }, Score { kos: 5, sent: 0 }]) == .Some(1)
+    assert winner([Score { kos: 1, sent: 7 }, Score { kos: 1, sent: 6 }]) == .Some(0)
+    assert winner([Score { kos: 1, sent: 6 }, Score { kos: 1, sent: 7 }]) == .Some(1)
+    assert winner([Score { kos: 1, sent: 6 }, Score { kos: 1, sent: 6 }]) == .None
+}
+
+test "a player scores the other one's knock-outs and their own lines" {
+    let a = at(5, 1)
+    a.sent = 12
+    let b = at(5, 3)
+    b.sent = 4
+    assert scores(a, b) == [Score { kos: 3, sent: 12 }, Score { kos: 1, sent: 4 }]
+}

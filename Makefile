@@ -13,4 +13,5 @@ check:
 	$(BLOOD) test
 e2e: build
 	npx playwright test
+prove: export FULL_CLOCK = 1
 prove: check e2e

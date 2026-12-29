@@ -67,4 +67,23 @@ export const grid = (page, id) => page.locator(id).evaluate((canvas) => {
   return Array.from({ length: 200 }, (_, i) => [...g.getImageData((i % 10) * 30 + 15, Math.floor(i / 10) * 30 + 15, 1, 1).data.slice(0, 3)].join());
 });
 
+/** Plays "turns:left column of the piece's box" for each piece. A leading "h" holds first. */
+export const play = (page, script) => page.evaluate(async (moves) => {
+  const press = (code) => { for (const t of ["keydown", "keyup"]) dispatchEvent(new KeyboardEvent(t, { code })); };
+  for (const move of moves) {
+    const [, hold, turns, column] = move.match(/^(h?)(\d):(-?\d)$/);
+    if (hold) press("KeyC");
+    for (let i = 0; i < Number(turns); i++) press("ArrowUp");
+    const by = Number(column) - 3;
+    for (let i = 0; i < Math.abs(by); i++) press(by < 0 ? "ArrowLeft" : "ArrowRight");
+    press("Space");
+  }
+  // Return once the screen shows the result.
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+}, script.split(" "));
+
+/** Fills the left nine columns four high, then drops a long piece down the last one. For TEST_SEED 31. */
+export const ADA_FOUR = "0:0 0:0 3:7 0:-1 h0:3 3:5 h0:4 1:6 2:2 h1:7";
+export const BOB_FOUR = "0:0 0:-1 0:3 h0:6 3:7 0:3 h0:5 2:3 2:0 h1:7";
+
 export { expect };
