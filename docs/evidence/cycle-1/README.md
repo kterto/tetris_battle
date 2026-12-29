@@ -47,6 +47,19 @@ The gravity break was not caught at first, because the test read the same consta
 - Moves still on their way when a friend left were reported as mismatched boards. The added delay exposed it. Covered by `moves still on their way when the room closes are ignored`.
 - The page repainted 400 cells on every frame, which made the headless test browser take about a second per key press. It now repaints only when a board changes.
 
+## Found by the user
+
+The friend's board froze after the first update. Game time ran from the browser's paint callback, which browsers pause while a page is hidden: another tab in front, or the window fully covered. The hidden player's game stopped, so their friend saw a frozen board. Time now comes from a worker (`web/ticker.js`).
+
+Measured in ordinary Chrome with the friend's tab hidden and its paint count standing still:
+
+| Version | My tick | Friend's tick on my screen |
+|---|---|---|
+| Before | 419 | 0 |
+| After | 420 | 417 |
+
+Covered by `a player's game keeps running while their page is hidden`, which failed before the fix. The earlier test missed this because it checked for only one change on the friend's board, with both pages visible.
+
 ## Not covered
 
 - Play over the real internet.

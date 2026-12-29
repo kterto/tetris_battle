@@ -111,3 +111,18 @@ test("the copy button copies the room link", async ({ visit }) => {
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toBe(await page.getByLabel("Room link").inputValue());
 });
+
+test("a player's game keeps running while their page is hidden", async ({ visit }) => {
+  const { ada, bob } = await startGame(visit);
+  await Promise.all([playing(ada), playing(bob)]);
+  // Browsers stop paint callbacks on hidden pages.
+  await ada.evaluate(() => { window.requestAnimationFrame = () => 0; });
+  const tick = async () => Number(await body(bob).getAttribute("data-their-tick"));
+  const start = await tick();
+  const seen = new Set();
+  await expect.poll(async () => {
+    seen.add(await image(bob, "#theirs"));
+    return tick();
+  }, { timeout: 8000 }).toBeGreaterThan(start + 200);
+  expect(seen.size).toBeGreaterThan(2);
+});

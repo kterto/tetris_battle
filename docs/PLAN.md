@@ -291,3 +291,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user chose Blood instead of TypeScript. Tried the risky parts, then rewrote the design. The game rules and cycles are unchanged. Next: approval, then the go or no-go check in Cycle 1.
 - 2026-12-29: Plan approved. The user corrected two rules (bomb clears feed combos, separate piece sequences) and sent V2, which gave measured attack values. Installed lld; Homebrew also upgraded llvm to 23.1.8 and z3 to 5.5.0.
 - 2026-12-29: Built and proved Cycle 1; see `docs/evidence/cycle-1/README.md`. Playwright is pinned to 1.66.0 because its browser was already on the Mac. Next: the user plays it, then Cycle 2.
+- 2026-12-29: The user tried Cycle 1 and found that the friend's board froze. Fixed: a hidden page no longer stops its game. Next: the user confirms the fix, then Cycle 2.

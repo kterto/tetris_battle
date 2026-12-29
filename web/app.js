@@ -96,13 +96,18 @@ function show() {
 }
 
 let last = performance.now();
-function frame(now) {
-  if (socket && !lost) wasm.client_run(session, Math.max(0, Math.round((now - last) * 1000)));
-  last = now;
-  if (socket) {
+function advance() {
+  const now = performance.now();
+  if (socket && !lost) {
+    wasm.client_run(session, Math.round((now - last) * 1000));
     flush();
-    show();
   }
+  last = now;
+}
+
+function frame() {
+  advance();
+  if (socket) show();
   requestAnimationFrame(frame);
 }
 
@@ -127,3 +132,4 @@ $("copy").onclick = async () => {
 };
 if (location.hash) join(location.hash.slice(1));
 requestAnimationFrame(frame);
+new Worker("/ticker.js").onmessage = advance;
