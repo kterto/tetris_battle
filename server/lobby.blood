@@ -224,7 +224,7 @@ priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, limit: u32, now_ms
     if now_ms > MAX_LATE_MS {
         let oldest = now_ms - MAX_LATE_MS
         for s in r.seats {
-            if s.board.tick < std.num.min(r.tick_at(oldest), limit) { return .TooLate }
+            if s.board.tick < r.tick_at(oldest) { return .TooLate }
             if s.owed.len() > 0 && s.owed[0].sent_ms < oldest { return .TooLate }
         }
     }

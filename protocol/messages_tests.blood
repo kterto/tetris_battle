@@ -93,3 +93,8 @@ test "an attack of no lines is refused" {
     let empty = Log { round: 1, upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
     assert (try FromClient.decode(FromClient.Played(move empty).encode())).is_err()
 }
+
+test "a round of no length is refused" {
+    let deal = Deal { round: 1, first: 1, second: 2 }
+    assert (try FromServer.decode(FromServer.Start { ticks: 0, deal }.encode())).is_err()
+}
