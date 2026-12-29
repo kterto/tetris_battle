@@ -86,6 +86,17 @@ test("keys can be changed, never do two things, and are kept", async ({ visit })
   expect((await saved(ada)).keys.left).toEqual(["ArrowLeft"]);
 });
 
+test("GO and the countdown never cover a board, and Done is always in reach", async ({ visit }) => {
+  const { ada } = await bothPlaying(visit);
+  await expect(ada.locator("#banner")).toBeVisible();
+  const [banner, ours, theirs] = await Promise.all(["#banner", "#ours", "#theirs"].map((id) => ada.locator(id).boundingBox()));
+  expect(banner.x).toBeGreaterThanOrEqual(ours.x + ours.width);
+  expect(banner.x + banner.width).toBeLessThanOrEqual(theirs.x);
+  await ada.setViewportSize({ width: 1100, height: 600 });
+  await settings(ada);
+  await expect(ada.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
+});
+
 test("game keys do nothing while the settings are open", async ({ visit }) => {
   const { ada } = await bothPlaying(visit);
   await settings(ada);

@@ -53,27 +53,29 @@ figcaption strong { font-size: 20px; font-weight: 600; }
 .count { font-size: 32px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; margin-bottom: 12px; }
 .count.hot { color: var(--hot); }
 #effects { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#banner { position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%); min-width: 340px; padding: 24px 32px; text-align: center; background: var(--page); }
+#banner { position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%); padding: 8px 24px; text-align: center; background: var(--page); }
+/* Until the result, it stays between the boards. */
+[data-phase="gameover"] #banner { min-width: 340px; padding: 24px 32px; }
 #headline { display: block; font-size: 44px; line-height: 1.2; font-weight: 700; white-space: nowrap; }
 #detail { display: block; white-space: pre-line; color: var(--soft); }
 #rematch { margin-top: 16px; }
 #status { min-height: 1.5em; margin-top: 12px; text-align: center; font-size: 18px; }
 #keys { text-align: center; color: var(--soft); font-size: 14px; }
 /* The banner already says it. Screen readers still hear the status. */
-[data-phase="countdown"] #status, [data-phase="gameover"] #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[data-phase="countdown"] #status, [data-phase="gameover"] #status { color: transparent; }
 
-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--soft); border-radius: 6px; color: var(--ink); background: var(--page); }
+dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px 24px 0; border: 1px solid var(--soft); border-radius: 6px; color: var(--ink); background: var(--page); }
 dialog::backdrop { background: rgb(0 0 0 / 40%); }
 dialog h2 { font-size: 24px; font-weight: 700; color: var(--ink); }
-fieldset { border: 0; margin: 20px 0 0; padding: 0; display: grid; gap: 8px; }
+fieldset { border: 0; margin: 14px 0 0; padding: 0; display: grid; gap: 4px; }
 legend { padding: 0 0 6px; font-weight: 600; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 32px; }
 .row button { min-width: 150px; padding: 4px 12px; }
 .row button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
-.themes { grid-template-columns: repeat(3, 1fr); }
+.themes { grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .themes legend { grid-column: 1 / -1; }
 .themes label { display: grid; gap: 8px; padding: 12px; border-radius: 4px; border: 1px solid var(--soft); color: var(--ink); background: var(--page); cursor: pointer; }
 .themes label:has(:checked) { outline: 2px solid var(--soft); outline-offset: 2px; }
 .themes label:has(:focus-visible) { outline: 3px solid var(--ink); }
 .themes i { height: 12px; background: linear-gradient(90deg, var(--piece-1) 25%, var(--piece-2) 0 50%, var(--piece-3) 0 75%, var(--piece-4) 0); }
-.end { display: flex; justify-content: space-between; margin-top: 24px; }
+.end { position: sticky; bottom: 0; display: flex; justify-content: space-between; margin-top: 8px; padding: 12px 0 16px; background: var(--page); }
