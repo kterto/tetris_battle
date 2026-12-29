@@ -1,0 +1,287 @@
+# Battle game plan
+
+A two-player falling-block battle in the browser. One player creates a room, sends the link, and the friend joins from anywhere. The reference is the 2019 Facebook game Tetris Battle, as seen in two videos: https://www.youtube.com/shorts/ULNJwKpAmRg (V1) and https://www.youtube.com/watch?v=ZGtqg_YCtAA (V2).
+
+## Status
+
+**Next action:** Cycle 1, first unchecked box.
+
+| Cycle | What a player can do afterwards | State |
+|---|---|---|
+| 1 | Open a link, join a friend, see both boards move | in progress |
+| 2 | Play the full falling-block game side by side | not started |
+| 3 | Attack the friend and score KOs | not started |
+| 4 | Win a best-of-3 match and rematch | not started |
+| 5 | Play a friend over the internet | not started |
+| 6 | Use T-spins and back-to-backs | not started |
+| 7 | Survive a refresh or a dropped connection | not started |
+| 8 | Enjoy it: theme, effects, sound, key settings | not started |
+
+## How to work on this plan
+
+1. Read this file, then the last entry in the session log at the bottom.
+2. Work on one cycle at a time, in order. Do not start the next until every proof box is checked.
+3. Use TDD for each behavior box. Write the test, run it, see it fail for the expected reason, write the least code that passes, then refactor.
+4. Check a box only when it is true now. A behavior box needs a passing test. A proof box needs its evidence in `docs/evidence/cycle-N/`.
+5. Commit after each green behavior.
+6. Before ending a session, update the status table, the next action and the session log.
+7. If a rule here turns out wrong, change it here first, then in the tests.
+
+## Agreed with the user
+
+- Online play through a shared link.
+- Best of 3 rounds of 2 minutes. 5 KOs wins a round early. At time up, most KOs wins, then most lines sent.
+- Desktop keyboard only.
+- No items in v1. See "Later".
+- Built in Blood, the user's choice.
+
+## Rules
+
+Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the user can veto it.
+
+| Rule | Value | Source |
+|---|---|---|
+| Board | 10 wide, 20 visible rows, plus hidden rows above | V, hidden rows A |
+| Shown | Ghost piece, hold, 5 next pieces; only 1 next piece for the opponent | V |
+| Start | Round banner, then 3, 2, 1, GO | V |
+| Garbage row | 9 solid cells and 1 bomb, at a random column | V |
+| Bomb | A piece that locks directly on top of a bomb removes that row. It counts as a cleared line: it starts or continues a combo, and the combo bonus sends garbage | U |
+| Bomb chain | If the piece then rests on another bomb, that row goes too, in the same clear | A |
+| KO | Any top-out scores a KO for the opponent, even a self-inflicted one. The player's garbage, on the board and incoming, is removed and play continues | V, U |
+| KO with no room left | If the stack still blocks the spawn after garbage is removed, clear the whole board | A |
+| 5 KOs ends the round | V2 ends at once on KO 5 with 0:35 left, and says "you scored 5 KOs" | V |
+| Exact tie | Nobody scores and the round is replayed | A |
+| Piece order | Each player gets their own random sequence | V, U |
+| Randomizer | 7-bag, so no long droughts | A |
+| Rotation | SRS with wall kicks | A |
+| Gravity and lock | 1 row per second, 500 ms lock delay, at most 15 delay resets | A |
+| Incoming garbage | Waits in a visible meter, can be cancelled by attacking, and lands on the next lock that clears nothing | meter V, timing A |
+
+Attack values. Keep them in one table so they are easy to tune. "Measured" means read from the "lines sent" counter in V2.
+
+| Clear | Lines sent | Source |
+|---|---|---|
+| Single, double, four | 0, 1, 4 | measured, U |
+| Triple | 2 | U |
+| Combo bonus. Combo 1 is the 2nd clear in a row | combos 1 to 7: +1, 1, 2, 2, 3, 3, 4 | measured (5, 6, 7, 9, 11, 14, 17, 21) |
+| Combo 8 and above | +4 | A |
+| T-spin double (Cycle 6) | 4 | measured |
+| T-spin single, triple (Cycle 6) | 2, 6 | A |
+| Back-to-back four (Cycle 6) | 6 in total | measured seven times |
+| Back-to-back T-spin (Cycle 6) | +2, to match the four | A |
+| Perfect clear (Cycle 6) | 10 | A |
+
+Default keys: left and right move, down soft drop, space hard drop, up or X rotate right, Z rotate left, C or Shift hold.
+
+## Design
+
+The game is written in Blood, pinned to 0.0.26. The same `core` code is compiled twice: natively for the server and to WebAssembly for the browser.
+
+A browser gives WebAssembly no direct access to the page, so a thin JavaScript file stays. It passes key presses, socket messages and frames in, and paints what Blood tells it to. It holds no game rules.
+
+| Folder | Language | Owns |
+|---|---|---|
+| `core/` | Blood | Pure game rules. No capabilities: no clock, network or randomness from outside |
+| `protocol/` | Blood | Message encoding, and validation of everything received |
+| `server/` | Blood | Rooms, match state, relaying, serving the page |
+| `client/` | Blood to WebAssembly | Input handling, both boards, the list of things to draw |
+| `web/` | HTML, JavaScript | Canvas, keyboard, sound and WebSocket glue only |
+| `e2e/` | JavaScript | Two-browser tests with Playwright. Test tool only, never shipped |
+
+Server: one thread and one poll loop, `std.sys` sockets, with the WebSocket handshake and frames from Blood's `http` package. Blood's own TLS is unaudited, so on the internet the host's proxy handles HTTPS.
+
+**A board is a pure function of a seed and an ordered event log.** The game runs at 60 ticks per second:
+
+```rust
+pub enum EventKind { Input(Action), Garbage(u32) }  // Garbage holds the attack id
+pub struct PlayerEvent { pub tick: u32, pub kind: EventKind }
+pub fn Board.step(mut b: Board, events: [PlayerEvent]) -> Vec<Effect>
+```
+
+- Your own board reacts at once, with no network wait. The client sends its event log to the server.
+- The server replays each log with the same `core` code. It alone decides attacks, KOs, the clock and results.
+- For an incoming attack, the client logs the tick at which it received it. Server and client therefore apply it at the same tick, and no rollback is needed.
+- The friend's client replays your log to draw your board.
+- The match is a state machine: `waiting -> countdown -> playing -> roundOver -> matchOver`, plus `paused` in Cycle 7.
+- Rooms live in memory in one server process. No database or accounts.
+
+### Checked before choosing this design
+
+Throwaway trials on 2026-12-29 with Blood 0.0.26 on the user's Mac:
+
+- A tiny game core passed its tests natively and compiled for WebAssembly up to the final link. The link needs `wasm-ld`, which is not installed. **Not proven yet:** the module running in a browser.
+- A Blood WebSocket server passed 2,000 messages between two Node clients, in order, on one machine. This shows it works; it says nothing about internet delay.
+
+Useful for Cycle 1:
+
+- Start the server from `~/.blood/default/share/skill/examples/kqueue_server.blood`, plus `http.write_websocket_upgrade`, `http.ws_decode_frame` and `http.ws_encode_frame_into`. Adding `http` needs three `Grant` lines; `blood pkg add http --dry-run` prints them.
+- Header names arrive in any letter case. Node sends lowercase.
+- Browser state lives behind a handle: `std.hot.try_box_new` and `std.hot.try_with_box_mut`.
+- Build the module with `blood build <package> --target wasm32-unknown-unknown --emit cdylib`.
+
+Rejected: Blood's own `ui.web` interface library, because it targets app screens and a game needs only a canvas. Rejected: relaying boards with no server rules (players can disagree on who won); sending every key to the server before showing it (adds lag to every move).
+
+## Proof required at the end of every cycle
+
+A cycle's own proof boxes come on top of these. Copy the results into `docs/evidence/cycle-N/README.md`.
+
+- **Checks.** `blood check`, `blood lint`, `blood test` and the two-browser tests pass from a clean checkout. Save the output.
+- **Real use.** Drive two real browsers through the cycle's story, with 150 ms of added network delay. Save screenshots, look at them, and write down what they show.
+- **Agreement.** Board hashes on the server (native) and both clients (WebAssembly) match at the same ticks.
+- **Tests can fail.** Break each of the cycle's main rules on purpose, confirm a test fails, then restore it. List each break and the test that caught it.
+- **No regressions.** The two-browser tests of all earlier cycles still pass.
+- **User check.** The user plays it and agrees before the next cycle starts.
+
+## Cycle 1. Join by link and see both boards move
+
+Story: I create a room, send the link, my friend opens it, and we each see the other's pieces fall and move.
+
+- [x] Install `wasm-ld` with `brew install lld` (23.1.8)
+- [ ] **Go or no-go:** the core runs in a real browser and gives the same hash as the native build. If it cannot, stop and talk to the user
+- [ ] Set up the project: git, Blood workspace pinned to 0.0.26, Playwright, and one command each to run, test and prove
+- [ ] Core: a piece spawns, falls, moves within the walls, hard drops and locks
+- [ ] Core: the same seed and log always give the same board hash
+- [ ] Protocol: malformed messages are rejected and do not crash the server
+- [ ] Server: create a room, join it, refuse a third player, handle an unknown room
+- [ ] Server: replay each player's log and relay it to the other player
+- [ ] Client: create-room page with a copy-link button, waiting screen, countdown
+- [ ] Client: two boards; mine follows the keyboard, the other follows my friend
+
+Proof:
+- [ ] All shared proof items
+- [ ] Two browsers join by link, and a move in each appears in the other
+- [ ] A third browser sees "room is full"
+
+## Cycle 2. Play the full falling-block game
+
+Story: we both play a complete game side by side.
+
+- [ ] Core: 7-bag order, with a different seed for each player
+- [ ] Core: SRS rotation and wall kicks for every piece
+- [ ] Core: line clears, soft drop, lock delay and its reset limit
+- [ ] Core: hold, once per piece
+- [ ] Core: ghost position and top-out detection
+- [ ] Client: held-key repeat, with a delay and a rate
+- [ ] Client: ghost, hold and 5 next pieces; only 1 next piece for the opponent
+
+Proof:
+- [ ] All shared proof items
+- [ ] Thousands of random games never break the board's invariants (no overlaps, no full rows left, exactly 4 cells per piece)
+- [ ] A scripted game clears 1, 2, 3 and 4 lines on both screens
+
+## Cycle 3. Attack and KO
+
+Story: my clears bury my friend in garbage until I score a KO, and they play on.
+
+- [ ] Core: attack table for ordinary clears
+- [ ] Core: garbage rows with bombs, applied at the logged tick
+- [ ] Core: bombs clear rows, including one after another, and count as cleared lines
+- [ ] Core: combo counter and bonus; ordinary and bomb clears both feed it
+- [ ] Core: my attack cancels incoming garbage before it sends any
+- [ ] Core: KO removes garbage and play continues; full clear when there is no room
+- [ ] Server: route each attack once and count lines sent and KOs
+- [ ] Server: refuse logs that ignore garbage or run ahead of the clock
+- [ ] Client: garbage meter, lines sent, KO counter, KO overlay
+
+Proof:
+- [ ] All shared proof items
+- [ ] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
+- [ ] A scripted combo that includes a bomb clear sends exactly the garbage the table says
+- [ ] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
+- [ ] A tampered client cannot dodge garbage
+
+## Cycle 4. Win a match
+
+Story: we play best of 3, see who won, and start a rematch.
+
+- [ ] Server: match state machine with every allowed transition, and refusal of the others
+- [ ] Server: 2-minute clock, 5-KO finish, time-up decision, tie replay
+- [ ] Server: first to 2 rounds wins; a rematch starts when both accept
+- [ ] Client: round banner, clock, round wins, win and lose screens, rematch button
+
+Proof:
+- [ ] All shared proof items
+- [ ] Two-browser matches end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
+- [ ] Both screens always show the same result
+
+## Cycle 5. Play over the internet
+
+Story: I send my friend a real link and we play from different homes.
+
+- [ ] Release build for Linux, run in a container, with a health check and automatic restart
+- [ ] Limits on message size, message rate and open rooms; unused rooms expire
+- [ ] Compare hosts that support WebSockets and one long-running process, and show the user current prices
+- [ ] **Stop. The user picks the host, creates the account and approves the deploy**
+- [ ] Deploy, and write the steps in `docs/DEPLOY.md`
+
+Proof:
+- [ ] All shared proof items
+- [ ] The two-browser test passes against the public address
+- [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
+
+## Cycle 6. Skill moves
+
+Story: T-spins and back-to-backs hit harder, and the game names them.
+
+- [ ] Core: T-spin detection, including kicks and cases that must not count
+- [ ] Core: back-to-back and perfect clear, with their resets
+- [ ] Client: labels for each move on both screens
+
+Proof:
+- [ ] All shared proof items
+- [ ] A scripted T-spin double, the move in the reference video, sends 4 lines
+- [ ] The user confirms the attack values feel right, or changes them
+
+## Cycle 7. Survive a bad connection
+
+Story: if one of us refreshes or drops, the match waits and carries on.
+
+- [ ] Server: a private token gives a returning player their seat back
+- [ ] Server: pause both boards and the clock on a drop; forfeit after 30 seconds
+- [ ] Server: rebuild a returning player's boards from the logs
+- [ ] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
+- [ ] Client: handle a background tab, which browsers slow down
+
+Proof:
+- [ ] All shared proof items
+- [ ] Refresh during play: hashes before and after match
+- [ ] Cut the network for 10 seconds, then for more than 30
+- [ ] A link holder without the token cannot take a seat
+
+## Cycle 8. Look and feel
+
+Story: it feels like an arcade battle.
+
+- [ ] Agree the look with the user from 2 or 3 sketches before building. Keep the reference's layout; use an original name, logo and art
+- [ ] Clear, attack, KO and countdown effects; sounds with a mute button
+- [ ] Settings: change keys, repeat delay and repeat rate, saved in the browser
+- [ ] Reduced-motion support, and pieces that can be told apart without color
+
+Proof:
+- [ ] All shared proof items
+- [ ] Drawing holds 60 frames per second during heavy effects, measured on the user's Mac
+- [ ] The user and the friend play a full match and accept v1
+
+## Later, not in v1
+
+Items (the three slots in the video), phone support, accounts and rankings, matchmaking with strangers, spectators.
+
+## Risks
+
+| Risk | Where it is handled |
+|---|---|
+| Blood is pre-alpha: compiler bugs, few outside answers | Pin 0.0.26, upgrade only on purpose, go or no-go first in Cycle 1. Keep the rules plain so they could be ported |
+| A runtime trap (such as an index out of range) stops the whole server and every match | Validate all input, random-input tests every cycle, automatic restart from Cycle 5 |
+| Blood's cryptography and TLS are unaudited | HTTPS at the host's proxy. No passwords or personal data in the game |
+| Client and server boards drift apart | Pure core, and hash checks from Cycle 1 |
+| Real internet behaves worse than simulated delay | Deploy in Cycle 5, before polish |
+| Some attack values are assumed | One table, user check in Cycle 6 |
+| A server restart loses matches in progress | Accepted for v1 |
+
+## Session log
+
+Newest last. One entry per session: date, what changed, what is proven, what is next.
+
+- 2026-12-29: Studied the video through stills and a one-frame-per-second preview, without sound or full motion. Agreed the main decisions. Wrote this plan. No code yet.
+- 2026-12-29: The user chose Blood instead of TypeScript. Tried the risky parts, then rewrote the design. The game rules and cycles are unchanged. Next: approval, then the go or no-go check in Cycle 1.
+- 2026-12-29: Plan approved. The user corrected two rules (bomb clears feed combos, separate piece sequences) and sent V2, which gave measured attack values. Installed lld; Homebrew also upgraded llvm to 23.1.8 and z3 to 5.5.0.

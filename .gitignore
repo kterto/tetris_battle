@@ -1,0 +1,6 @@
+.blood/
+.remember/
+node_modules/
+build/
+test-results/
+*.o

@@ -1,0 +1,158 @@
+namespace core
+
+pub const COLS: i32 = 10
+pub const ROWS: i32 = 40
+/// Rows above this one are hidden.
+pub const TOP: i32 = 20
+pub const TICKS_PER_ROW: u32 = 60
+
+@derive(Copy, Eq, Show)
+pub enum Action { Left, Right, HardDrop }
+
+@derive(Copy, Eq, Show)
+pub struct PlayerEvent {
+    pub tick: u32
+    pub action: Action
+}
+
+/// A log that could not have come from an honest client.
+@derive(Copy, Eq, Show)
+pub struct BadLog {}
+
+@derive(Copy, Eq, Show)
+pub struct Piece {
+    pub kind: u8
+    pub x: i32
+    pub y: i32
+}
+
+@derive(Eq, Show)
+pub struct Board {
+    /// Row by row from the top. 0 is empty, 1 to 7 is a piece kind.
+    pub cells: Vec<u8>
+    pub piece: Piece
+    pub tick: u32
+    pub over: bool
+    priv rng: u64
+    priv fall: u32
+}
+
+pub fn Board.new(seed: u64) -> Board {
+    let b = Board {
+        cells: Vec.filled((COLS * ROWS).to_u64(), 0)
+        piece: Piece { kind: 1, x: 0, y: 0 }
+        tick: 0
+        over: false
+        rng: seed
+        fall: 0
+    }
+    b.spawn()
+    b
+}
+
+pub fn Board.at(b: Board, x: i32, y: i32) -> u8 { b.cells[(y * COLS + x).to_u64()] }
+
+/// The board squares `p` covers, as (column, row).
+pub fn Piece.cells(p: Piece) -> [(i32, i32); 4] {
+    let shape = SHAPES[p.kind.to_u64() - 1]
+    [
+        (p.x + shape[0].0, p.y + shape[0].1),
+        (p.x + shape[1].0, p.y + shape[1].1),
+        (p.x + shape[2].0, p.y + shape[2].1),
+        (p.x + shape[3].0, p.y + shape[3].1),
+    ]
+}
+
+/// Does what the player asked, at the current tick.
+pub fn Board.apply(mut b: Board, action: Action) {
+    if b.over { return }
+    match action {
+        .Left => { let _ = b.shift(0 - 1, 0) }
+        .Right => { let _ = b.shift(1, 0) }
+        .HardDrop => {
+            while b.shift(0, 1) {}
+            b.lock()
+        }
+    }
+}
+
+/// Moves time forward by one tick.
+pub fn Board.advance(mut b: Board) {
+    b.tick += 1
+    if b.over { return }
+    b.fall += 1
+    if b.fall < TICKS_PER_ROW { return }
+    b.fall = 0
+    if !b.shift(0, 1) { b.lock() }
+}
+
+/// Plays a recorded stretch of the game, ending at tick `upto`. On failure the board is part-way.
+pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails { BadLog } {
+    for e in events {
+        if e.tick < b.tick || e.tick > upto { fail BadLog {} }
+        while b.tick < e.tick { b.advance() }
+        b.apply(e.action)
+    }
+    if upto < b.tick { fail BadLog {} }
+    while b.tick < upto { b.advance() }
+}
+
+/// Equal boards have equal hashes on every machine, so two sides can compare games cheaply.
+pub fn Board.hash(b: Board) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for c in b.cells { h = mix(h, c.to_u64()) }
+    for v in [b.piece.kind.to_u64(), b.piece.x.to_u64(), b.piece.y.to_u64(), b.tick.to_u64(), b.rng, b.fall.to_u64()] {
+        h = mix(h, v)
+    }
+    mix(h, if b.over { 1 } else { 0 })
+}
+
+/// Indexed by kind - 1: I, O, T, S, Z, J, L.
+priv const SHAPES: [[(i32, i32); 4]; 7] = [
+    [(0, 1), (1, 1), (2, 1), (3, 1)],
+    [(1, 0), (2, 0), (1, 1), (2, 1)],
+    [(1, 0), (0, 1), (1, 1), (2, 1)],
+    [(1, 0), (2, 0), (0, 1), (1, 1)],
+    [(0, 0), (1, 0), (1, 1), (2, 1)],
+    [(0, 0), (0, 1), (1, 1), (2, 1)],
+    [(2, 0), (0, 1), (1, 1), (2, 1)],
+]
+
+priv fn fits(b: Board, p: Piece) -> bool {
+    for c in p.cells() {
+        if c.0 < 0 || c.0 >= COLS || c.1 < 0 || c.1 >= ROWS || b.at(c.0, c.1) != 0 { return false }
+    }
+    true
+}
+
+priv fn Board.shift(mut b: Board, dx: i32, dy: i32) -> bool {
+    let next = Piece { x: b.piece.x + dx, y: b.piece.y + dy, ..b.piece }
+    if !fits(b, next) { return false }
+    b.piece = next
+    true
+}
+
+priv fn Board.lock(mut b: Board) {
+    for c in b.piece.cells() { b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind }
+    b.spawn()
+}
+
+priv fn Board.spawn(mut b: Board) {
+    let kind = (b.random() % 7).to_u8() + 1
+    b.piece = Piece { kind, x: 3, y: TOP - 1 }
+    b.fall = 0
+    if !fits(b, b.piece) { b.over = true }
+}
+
+/// splitmix64.
+@overflow(wrap)
+priv fn Board.random(mut b: Board) -> u64 {
+    b.rng += 0x9e3779b97f4a7c15
+    let z = b.rng
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z ^ (z >> 31)
+}
+
+@overflow(wrap)
+priv fn mix(h: u64, v: u64) -> u64 { (h ^ v) * 0x100000001b3 }

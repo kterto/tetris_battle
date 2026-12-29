@@ -1,0 +1,136 @@
+namespace core
+
+priv fn filled(b: Board) -> u64 {
+    let n: u64 = 0
+    for c in b.cells { if c != 0 { n += 1 } }
+    n
+}
+
+priv fn columns(b: Board) -> (i32, i32) {
+    let lo: i32 = 99
+    let hi: i32 = 0 - 99
+    for c in b.piece.cells() {
+        if c.0 < lo { lo = c.0 }
+        if c.0 > hi { hi = c.0 }
+    }
+    (lo, hi)
+}
+
+test "a new piece shows in the top visible row" (seed: u64) {
+    let b = Board.new(seed)
+    let lowest: i32 = 0
+    for c in b.piece.cells() { if c.1 > lowest { lowest = c.1 } }
+    assert lowest == TOP
+    assert b.piece.kind >= 1 && b.piece.kind <= 7
+}
+
+test "a piece falls one row per second" {
+    let b = Board.new(1)
+    let y = b.piece.y
+    for _ in 1..TICKS_PER_ROW { b.advance() }
+    assert b.piece.y == y
+    b.advance()
+    assert b.piece.y == y + 1
+    assert b.tick == TICKS_PER_ROW
+}
+
+test "walls stop a piece on both sides" (seed: u64) {
+    let b = Board.new(seed)
+    for _ in 0..20u64 { b.apply(.Left) }
+    let left = columns(b)
+    assert left.0 == 0
+    for _ in 0..20u64 { b.apply(.Right) }
+    let right = columns(b)
+    assert right.1 == COLS - 1
+}
+
+test "one press moves one column" {
+    let b = Board.new(1)
+    let x = b.piece.x
+    b.apply(.Right)
+    assert b.piece.x == x + 1
+    b.apply(.Left)
+    assert b.piece.x == x
+}
+
+test "a hard drop locks on the floor and brings a new piece" (seed: u64) {
+    let b = Board.new(seed)
+    let kind = b.piece.kind
+    b.apply(.HardDrop)
+    assert filled(b) == 4
+    let on_floor = false
+    for x in 0..COLS { if b.at(x, ROWS - 1) == kind { on_floor = true } }
+    assert on_floor
+    assert b.piece.y == 19
+}
+
+test "pieces stack instead of overlapping" (seed: u64) {
+    let b = Board.new(seed)
+    for n in 1..=5u64 {
+        b.apply(.HardDrop)
+        assert filled(b) == n * 4
+    }
+}
+
+test "a piece left alone falls to the floor and locks" {
+    let b = Board.new(1)
+    for _ in 0..TICKS_PER_ROW * 21 { b.advance() }
+    assert filled(b) == 4
+}
+
+test "the game is over when a new piece has no room" {
+    let b = Board.new(3)
+    for _ in 0..60u64 { b.apply(.HardDrop) }
+    assert b.over
+    let before = b.hash()
+    b.apply(.HardDrop)
+    b.advance()
+    assert b.tick == 1
+    assert b.over && filled(b) <= 100 && before != 0
+}
+
+test "seeds give different games" {
+    let kinds: Set<u8> = Set.new()
+    for s in 0..40u64 { kinds.insert(Board.new(s).piece.kind) }
+    assert kinds.len() == 7
+}
+
+test "replaying the log gives the same board" (seed: u64, mut t: std.Tape) {
+    let live = Board.new(seed)
+    let log: Vec<PlayerEvent> = []
+    for _ in 0..600u64 {
+        if t.pick(5) == 0 {
+            let action: Action = match t.pick(3) { 0 => .Left, 1 => .Right, _ => .HardDrop }
+            live.apply(action)
+            log.push(PlayerEvent { tick: live.tick, action })
+        }
+        live.advance()
+    }
+    let copy = Board.new(seed)
+    copy.replay(log, 600)?
+    assert live.tick == 600 && filled(live) > 0
+    assert copy == live
+    assert copy.hash() == live.hash()
+}
+
+test "the hash notices one moved piece" {
+    let a = Board.new(1)
+    let b = Board.new(1)
+    assert a.hash() == b.hash()
+    b.apply(.Left)
+    assert a.hash() != b.hash()
+}
+
+test "replay refuses events out of order or past the end" {
+    let late: Vec<PlayerEvent> = [PlayerEvent { tick: 9, action: .Left }]
+    let c = Board.new(1)
+    assert (try c.replay(late, 5)).is_err()
+    let swapped: Vec<PlayerEvent> = [PlayerEvent { tick: 4, action: .Left }, PlayerEvent { tick: 2, action: .Left }]
+    let d = Board.new(1)
+    assert (try d.replay(swapped, 5)).is_err()
+    let b = Board.new(1)
+    b.replay([], 5)?
+    assert b.tick == 5
+    let none: Vec<PlayerEvent> = []
+    assert (try b.replay(none, 3)).is_err()
+}

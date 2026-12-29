@@ -1,0 +1,5 @@
+/// Game rules. Pure: no clock, network or outside randomness.
+Package {
+    name: "core"
+    caps: []
+}
