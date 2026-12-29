@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** build Cycle 4 on branch `cycle-4`, starting with slice 1.
+**Next action:** the user plays Cycle 4 (`make run`, then http://localhost:8080 in two windows) and the pull request from `cycle-4` is merged. Then start branch `cycle-5` from `main`, first with 2 or 3 sketches of the look for the user to choose from.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -13,7 +13,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
 | 3 | Attack the friend and score KOs | done |
-| 4 | Win a best-of-3 match and rematch | in progress |
+| 4 | Win a best-of-3 match and rematch | built and proven, waiting for the user |
 | 5 | Enjoy it: theme, effects, sound, key settings | not started |
 | 6 | Play a friend over the internet | not started |
 | 7 | Use T-spins and back-to-backs | not started |
@@ -257,22 +257,22 @@ Story: we play best of 3, see who won, and start a rematch.
 ### Work, in order
 
 1. A round ends
-   - [ ] Protocol: round length, round number, result and next seeds; bad ones are rejected
-   - [ ] Server: 2-minute clock, 5-KO finish, time-up decision, tie replay; stale reports ignored, reports past the limit refused
-   - [ ] Client: clock, round wins, result, then the next round by itself
+   - [x] Protocol: round length, round number, result and next seeds; bad ones are rejected
+   - [x] Server: 2-minute clock, 5-KO finish, time-up decision, tie replay; stale reports ignored, reports past the limit refused
+   - [x] Client: clock, round wins, result, then the next round by itself
 2. A match ends
-   - [ ] Server: match state machine with every allowed transition, and refusal of the others
-   - [ ] Server: first to 2 rounds wins; a rematch starts when both accept
-   - [ ] Client: round banner, GO, win and lose screens, rematch button
+   - [x] Server: match state machine with every allowed transition, and refusal of the others
+   - [x] Server: first to 2 rounds wins; a rematch starts when both accept
+   - [x] Client: round banner, GO, win and lose screens, rematch button
 
 ### Proof
 
-- [ ] All shared proof items except the user check
+- [x] All shared proof items except the user check
 - [ ] The user plays it and agrees
-- [ ] Two-browser matches end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
-- [ ] A tie is replayed, and a rematch starts from zero, in two browsers
-- [ ] Both screens always show the same result
-- [ ] Thousands of random matches on the server always finish, with a winner the rules agree with
+- [x] Two-browser matches end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
+- [x] A tie is replayed, and a rematch starts from zero, in two browsers
+- [x] Both screens always show the same result
+- [x] Thousands of random matches on the server always finish, with a winner the rules agree with
 
 ## Cycle 5. Look and feel
 
@@ -364,3 +364,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user approved the Cycle 3 plan, and asked for one branch and one pull request per cycle. Built and proved Cycle 3 on `cycle-3`; see `docs/evidence/cycle-3/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user played Cycle 3 and is happy with how it plays. They asked for sound, a favicon, and a more polished look with animations; added to Cycle 8. Next: the merge, and the order of the next cycles.
 - 2026-12-29: Cycle 3 merged. The user chose Cycle 4 next, then the look and sound, so that became Cycle 5; the internet is now Cycle 6, skill moves 7 and bad connections 8. Entries above use the old numbers. Designed Cycle 4.
+- 2026-12-29: Built and proved Cycle 4 on `cycle-4`; see `docs/evidence/cycle-4/README.md`. Next: the user plays it, then the merge.
