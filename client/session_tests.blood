@@ -258,6 +258,16 @@ test "a result stays with the finished boards until both want another game" {
     assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.upto == 3
 }
 
+test "the last keys of a game do not count in the next one" {
+    let s = playing(0)
+    while s.next_out().is_some() {}
+    s.press(.Left)
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.Start { ticks: 7_200, deal: deal(2) })
+    s.run(4 * SECOND)
+    assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.events.is_empty()
+}
+
 test "the match counts the games each player won, without an end" {
     let s = playing(1)
     for (winner, want) in [(Option.Some(1u8), [1u16, 0u16]), (.Some(0), [1, 1]), (.None, [1, 1]), (.Some(1), [2, 1]), (.Some(1), [3, 1])] {
