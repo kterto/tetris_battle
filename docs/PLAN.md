@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user approves the Cycle 3 plan below. Then build it, starting with slice 1.
+**Next action:** the user plays Cycle 3 (`make run`, then http://localhost:8080 in two windows) and the pull request from `cycle-3` is merged. Then start branch `cycle-4` from `main`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -12,7 +12,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 |---|---|---|
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
-| 3 | Attack the friend and score KOs | planned, waiting for approval |
+| 3 | Attack the friend and score KOs | built and proven, waiting for the user |
 | 4 | Win a best-of-3 match and rematch | not started |
 | 5 | Play a friend over the internet | not started |
 | 6 | Use T-spins and back-to-backs | not started |
@@ -100,7 +100,7 @@ Server: one thread and one poll loop, `std.sys` sockets, with the WebSocket hand
 **A board is a pure function of a seed and an ordered event log.** The game runs at 60 ticks per second:
 
 ```rust
-pub struct PlayerEvent { pub tick: u32, pub action: Action }  // Cycle 3 adds incoming garbage
+pub struct PlayerEvent { pub tick: u32, pub what: Happening }  // Did(Action) or Attacked(lines)
 pub fn Board.apply(mut b: Board, action: Action)
 pub fn Board.advance(mut b: Board)
 pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails BadLog
@@ -199,7 +199,7 @@ Decisions:
 - **Cells.** 8 is garbage and 9 is a bomb. A garbage row has no empty cell, so the full-row check must skip it.
 - **Bomb columns** come from a second random stream in the board, seeded from the same seed. Garbage therefore never changes a player's piece order, and no message carries columns.
 - **Order inside a lock:** place the piece; set off bombs under it, again and again while it drops onto another; clear full rows; count the combo; cancel; if nothing cleared, land the waiting garbage; check for a top-out; spawn.
-- **KO.** `over` is removed. `Board` gains `waiting`, `combo`, `sent`, `kos` (times knocked out) and `frozen` (ticks left). All of them go into the hash. My KO count is my friend's `kos`. Keys do nothing while frozen. Garbage that arrives while frozen waits for afterwards.
+- **KO.** `over` is removed. `Board` gains `waiting`, `streak`, `sent`, `kos` (times knocked out) and `frozen` (ticks left). All of them go into the hash. My KO count is my friend's `kos`. Keys do nothing while frozen. Garbage that arrives while frozen waits for afterwards.
 - **Server time.** The lobby gets the current time with each message, so tests can set it. The server uses Blood's `std.sys.Clock`.
 - **Cheating by not cooperating.** A log may not run more than half a second ahead of the server's clock. A player may be at most 10 seconds behind, both in reporting and in accepting an attack. The friend's reports trigger that check, so silence does not help either. Past the limit the room closes with a clear message. A cheater can still delay garbage by up to 10 seconds. A tighter limit would throw out honest players on a bad connection. Cycle 7 turns this ending into a pause.
 - **Scripted browser tests** need known pieces. The server gets a `TEST_SEED` setting, used only by the test runner, and prints a warning when it is on.
@@ -209,33 +209,33 @@ Decisions:
 Each slice ends green and committed. The game stays playable after every one.
 
 1. Attack reaches the friend
-   - [ ] Core: attack table for ordinary clears, combo counter and bonus
-   - [ ] Core: garbage arrives at its logged tick, waits, and lands on the next lock that clears nothing
-   - [ ] Protocol: `Attacked` message and log entry; bad ones are rejected
-   - [ ] Server: route each attack once, in order
-   - [ ] Client: record attacks, draw garbage and bombs, and show the meter and lines sent on both boards
+   - [x] Core: attack table for ordinary clears, combo counter and bonus
+   - [x] Core: garbage arrives at its logged tick, waits, and lands on the next lock that clears nothing
+   - [x] Protocol: `Attacked` message and log entry; bad ones are rejected
+   - [x] Server: route each attack once, in order
+   - [x] Client: record attacks, draw garbage and bombs, and show the meter and lines sent on both boards
 2. Bombs and cancelling
-   - [ ] Core: bombs clear rows, including one after another, and count as cleared lines
-   - [ ] Core: ordinary and bomb clears both feed the combo
-   - [ ] Core: my attack cancels waiting garbage before it sends any
+   - [x] Core: bombs clear rows, including one after another, and count as cleared lines
+   - [x] Core: ordinary and bomb clears both feed the combo
+   - [x] Core: my attack cancels waiting garbage before it sends any
 3. KO
-   - [ ] Core: a top-out freezes the board, removes garbage and plays on; full clear when there is no room
-   - [ ] Client: KO sign and KO counter on both screens
-   - [ ] Replace the Cycle 2 browser test that plays until "Both boards are full", because boards no longer end
+   - [x] Core: a top-out freezes the board, removes garbage and plays on; full clear when there is no room
+   - [x] Client: KO sign and KO counter on both screens
+   - [x] Replace the Cycle 2 browser test that plays until "Both boards are full", because boards no longer end
 4. Server rules
-   - [ ] Refuse logs that skip, change, invent or reorder an attack
-   - [ ] Refuse logs that run ahead of the clock, and close the room when a player falls too far behind
+   - [x] Refuse logs that skip, change, invent or reorder an attack
+   - [x] Refuse logs that run ahead of the clock, and close the room when a player falls too far behind
 
 ### Proof
 
-- [ ] All shared proof items except the user check
+- [x] All shared proof items except the user check
 - [ ] The user plays it and agrees
-- [ ] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
-- [ ] A scripted combo that includes a bomb clear sends exactly the garbage the table says
-- [ ] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
-- [ ] A tampered client cannot dodge garbage: it skips an attack, shrinks it, or goes silent, and the server ends the game each time
-- [ ] Thousands of random two-player games with attacks: garbage sent always equals garbage waiting, landed or removed by cancelling or a KO, and piece order never changes
-- [ ] An honest game survives a 5-second network stall in the middle of an attack
+- [x] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
+- [x] A scripted combo that includes a bomb clear sends exactly the garbage the table says
+- [x] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
+- [x] A tampered client cannot dodge garbage: it skips an attack, shrinks it, or goes silent, and the server ends the game each time
+- [x] Thousands of random two-player games with attacks: garbage sent always equals garbage waiting, landed or removed by cancelling or a KO, and piece order never changes
+- [x] An honest game survives a 5-second network stall in the middle of an attack
 
 ## Cycle 4. Win a match
 
@@ -336,3 +336,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user tried Cycle 1 and found that the friend's board froze. Fixed: a hidden page no longer stops its game. Next: the user confirms the fix, then Cycle 2.
 - 2026-12-29: The user confirmed Cycle 1. Built and proved Cycle 2; see `docs/evidence/cycle-2/README.md`. A full board simply stops for now; KOs come in Cycle 3. Next: the user plays it.
 - 2026-12-29: The user confirmed Cycle 2, and it was pushed to GitHub. Planned Cycle 3 in detail. The stills of V1 and V2 showed that bombs in one attack sit in different columns, and that a KO stops the board for about a second. Next: approval, then slice 1.
+- 2026-12-29: The user approved the Cycle 3 plan, and asked for one branch and one pull request per cycle. Built and proved Cycle 3 on `cycle-3`; see `docs/evidence/cycle-3/README.md`. Next: the user plays it, then the merge.
