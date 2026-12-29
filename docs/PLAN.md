@@ -4,14 +4,14 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user tries Cycle 1 (`make run`, then http://localhost:8080 in two windows). After they agree, start Cycle 2.
+**Next action:** the user tries Cycle 2 (`make run`, then http://localhost:8080 in two windows). After they agree, start Cycle 3.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
 | Cycle | What a player can do afterwards | State |
 |---|---|---|
-| 1 | Open a link, join a friend, see both boards move | built and proven, waiting for the user |
-| 2 | Play the full falling-block game side by side | not started |
+| 1 | Open a link, join a friend, see both boards move | done |
+| 2 | Play the full falling-block game side by side | built and proven, waiting for the user |
 | 3 | Attack the friend and score KOs | not started |
 | 4 | Win a best-of-3 match and rematch | not started |
 | 5 | Play a friend over the internet | not started |
@@ -57,6 +57,8 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Randomizer | 7-bag, so no long droughts | A |
 | Rotation | SRS with wall kicks | A |
 | Gravity and lock | 1 row per second, 500 ms lock delay, at most 15 delay resets | A |
+| Key repeat | Sideways starts after 10 ticks (167 ms), then every 2 ticks (33 ms). Down moves every 2 ticks | A |
+| Lock above the visible rows | Counts as a top-out | A |
 | Incoming garbage | Waits in a visible meter, can be cancelled by attacking, and lands on the next lock that clears nothing | meter V, timing A |
 
 Attack values. Keep them in one table so they are easy to tune. "Measured" means read from the "lines sent" counter in V2.
@@ -153,7 +155,7 @@ Story: I create a room, send the link, my friend opens it, and we each see the o
 
 Proof:
 - [x] All shared proof items except the user check
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 - [x] Two browsers join by link, and a move in each appears in the other
 - [x] A third browser sees "room is full"
 
@@ -161,18 +163,19 @@ Proof:
 
 Story: we both play a complete game side by side.
 
-- [ ] Core: 7-bag order, with a different seed for each player
-- [ ] Core: SRS rotation and wall kicks for every piece
-- [ ] Core: line clears, soft drop, lock delay and its reset limit
-- [ ] Core: hold, once per piece
-- [ ] Core: ghost position and top-out detection
-- [ ] Client: held-key repeat, with a delay and a rate
-- [ ] Client: ghost, hold and 5 next pieces; only 1 next piece for the opponent
+- [x] Core: 7-bag order, with a different seed for each player
+- [x] Core: SRS rotation and wall kicks for every piece
+- [x] Core: line clears, soft drop, lock delay and its reset limit
+- [x] Core: hold, once per piece
+- [x] Core: ghost position and top-out detection
+- [x] Client: held-key repeat, with a delay and a rate
+- [x] Client: ghost, hold and 5 next pieces; only 1 next piece for the opponent
 
 Proof:
-- [ ] All shared proof items
-- [ ] Thousands of random games never break the board's invariants (no overlaps, no full rows left, exactly 4 cells per piece)
-- [ ] A scripted game clears 1, 2, 3 and 4 lines on both screens
+- [x] All shared proof items except the user check
+- [ ] The user plays it and agrees
+- [x] Thousands of random games never break the board's invariants (no overlaps, no full rows left, exactly 4 cells per piece)
+- [x] A scripted game clears 1, 2, 3 and 4 lines on both screens
 
 ## Cycle 3. Attack and KO
 
@@ -292,3 +295,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Plan approved. The user corrected two rules (bomb clears feed combos, separate piece sequences) and sent V2, which gave measured attack values. Installed lld; Homebrew also upgraded llvm to 23.1.8 and z3 to 5.5.0.
 - 2026-12-29: Built and proved Cycle 1; see `docs/evidence/cycle-1/README.md`. Playwright is pinned to 1.66.0 because its browser was already on the Mac. Next: the user plays it, then Cycle 2.
 - 2026-12-29: The user tried Cycle 1 and found that the friend's board froze. Fixed: a hidden page no longer stops its game. Next: the user confirms the fix, then Cycle 2.
+- 2026-12-29: The user confirmed Cycle 1. Built and proved Cycle 2; see `docs/evidence/cycle-2/README.md`. A full board simply stops for now; KOs come in Cycle 3. Next: the user plays it.

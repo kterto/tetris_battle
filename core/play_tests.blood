@@ -270,23 +270,30 @@ test "the ghost shows where a hard drop lands" (seed: u64, mut t: std.Tape) {
 }
 
 test "locking wholly above the visible rows ends the game" {
-    let b = with(1)
-    for x in 0..COLS { put(mut b, x, 20) }
-    b.cells[(20 * COLS + 9).to_u64()] = 0
-    b.piece = Piece { kind: 1, turn: 0, x: 0, y: 18 }
+    let b = with(2)
+    put(mut b, 0, 20)
+    put(mut b, 1, 20)
+    b.piece = Piece { kind: 2, turn: 0, x: 0 - 1, y: 17 }
     b.apply(.HardDrop)
+    assert b.at(0, 19) == 2
     assert b.over
 }
 
-test "the hash notices the held piece" {
-    let a = Board.new(5)
-    let b = Board.new(5)
-    a.held = 3
-    assert a.hash() != b.hash()
+test "the hash notices what is held, turned or next" {
+    let plain = Board.new(5).hash()
+    let held = Board.new(5)
+    held.held = 3
+    assert held.hash() != plain
+    let turned = Board.new(5)
+    turned.piece.turn = 1
+    assert turned.hash() != plain
+    let next = Board.new(5)
+    next.queue[4] = next.queue[4] % 7 + 1
+    assert next.hash() != plain
 }
 
 test "random games keep every rule" {
-    let games: u64 = 300
+    let games: u64 = 2_000
     let moves: Vec<Action> = [.Left, .Left, .Left, .Right, .Right, .Right, .SoftDrop, .HardDrop, .Clockwise, .Clockwise, .CounterClockwise, .Hold]
     let cleared: u64 = 0
     for seed in 0..games {
