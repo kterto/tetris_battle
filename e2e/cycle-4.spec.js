@@ -1,4 +1,5 @@
 import { test, expect, body, bothPlaying, playing, play, ADA_FOUR } from "./game.js";
+import { normal, seeded, short } from "./addresses.js";
 
 const phase = (page, name, timeout = 20_000) => expect(body(page)).toHaveAttribute("data-phase", name, { timeout });
 const headline = (page) => page.locator("#headline");
@@ -31,7 +32,7 @@ async function giveUp(page) {
 }
 
 test.describe("with two-minute games", () => {
-  test.use({ baseURL: "http://127.0.0.1:8123" });
+  test.use({ baseURL: normal });
 
   test("5 KOs end a game before time, and the match counts games won", async ({ visit }) => {
     test.setTimeout(90_000);
@@ -85,7 +86,7 @@ test.describe("with two-minute games", () => {
 });
 
 test.describe("with twelve-second games", () => {
-  test.use({ baseURL: "http://127.0.0.1:8125" });
+  test.use({ baseURL: short });
 
   test("time up: more lines sent wins, and an exact tie counts for nobody", async ({ visit }) => {
     test.setTimeout(90_000);
@@ -135,7 +136,7 @@ test.describe("with twelve-second games", () => {
 
 test.describe("with the real clock", () => {
   test.skip(!process.env.FULL_CLOCK, "takes over two minutes; run by `make prove`");
-  test.use({ baseURL: "http://127.0.0.1:8124" });
+  test.use({ baseURL: seeded });
 
   test("a game lasts two real minutes", async ({ visit }) => {
     test.setTimeout(180_000);

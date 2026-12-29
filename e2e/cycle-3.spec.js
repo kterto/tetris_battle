@@ -1,7 +1,8 @@
 import { test, expect, body, bothPlaying, grid, play, ADA_FOUR, BOB_FOUR, EMPTY, GHOST, GARBAGE, BOMB } from "./game.js";
+import { seeded } from "./addresses.js";
 
 // This server deals the same pieces in every game (TEST_SEED in playwright.config.js), so moves can be scripted.
-test.use({ baseURL: "http://127.0.0.1:8124" });
+test.use({ baseURL: seeded });
 
 const garbageRows = async (page, id) => {
   const cells = await grid(page, id);

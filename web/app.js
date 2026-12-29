@@ -18,6 +18,8 @@ const CLEARED = 16, CUES = [[1, "moved"], [2, "turned"], [4, "held"], [8, "lande
 const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
 const LAST_SECONDS = 10, GO_TICKS = 45;
 
+const SERVER = document.querySelector("meta[name=game-server]").content || location.origin;
+
 const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
 const wasm = instance.exports;
@@ -35,7 +37,7 @@ function connect(firstMessage) {
   $("lobby").hidden = true;
   $("status").textContent = "Connecting…";
   lost = false;
-  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/play`);
+  socket = new WebSocket(`${SERVER.replace("http", "ws")}/play`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(firstMessage);
   socket.onmessage = ({ data }) => {
@@ -250,6 +252,8 @@ addEventListener("hashchange", () => {
   backToStart();
   if (code) join(code);
 });
+$("status").textContent = "";
+for (const id of ["create", "enter"]) $(id).disabled = false;
 if (location.hash) join(location.hash.slice(1));
 requestAnimationFrame(frame);
 new Worker("/ticker.js").onmessage = advance;

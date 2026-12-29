@@ -2,6 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
+<!-- Empty means the server this page came from. deploy/site.sh fills it in. -->
+<meta name="game-server" content="">
 <title>Block Battle</title>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
@@ -13,11 +15,11 @@
 <main>
   <section id="lobby">
     <h1>Block Battle</h1>
-    <button id="create" class="main">Create a room</button>
+    <button id="create" class="main" disabled>Create a room</button>
     <form id="join">
       <label for="code">Or enter a room code</label>
       <input id="code" maxlength="6" autocomplete="off" spellcheck="false" required>
-      <button>Join</button>
+      <button id="enter" disabled>Join</button>
     </form>
   </section>
   <section id="invite" hidden>
@@ -52,7 +54,7 @@
       <button id="rematch" class="main" hidden>Play again</button>
     </div>
   </section>
-  <p id="status" role="status"></p>
+  <p id="status" role="status">Loading…</p>
   <button id="again" class="main" hidden>Back to the start</button>
   <p id="keys" hidden></p>
 </main>
