@@ -20,6 +20,11 @@
     <input id="link" readonly aria-label="Room link">
     <button id="copy">Copy link</button>
   </section>
+  <section id="score" hidden>
+    <p class="wins">Games won <b id="our-wins">0</b></p>
+    <p id="clock" role="timer" aria-label="Time left"></p>
+    <p class="wins"><b id="their-wins">0</b> Games won</p>
+  </section>
   <section id="game" hidden>
     <figure>
       <figcaption>You</figcaption>
@@ -43,6 +48,11 @@
         <div><h2>Next</h2><canvas id="their-next" class="small" width="100" height="75"></canvas></div>
       </div>
     </figure>
+    <div id="banner" hidden>
+      <strong id="headline"></strong>
+      <span id="detail"></span>
+      <button id="rematch" hidden>Play again</button>
+    </div>
   </section>
   <p id="status" role="status"></p>
   <p id="keys" hidden>Arrows move and speed up the fall. Up or X turns right, Z turns left. Space drops. C or Shift holds.</p>

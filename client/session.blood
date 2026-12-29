@@ -8,14 +8,35 @@ pub const REPEAT_DELAY: u32 = 10
 pub const REPEAT_EVERY: u32 = 2
 
 @derive(Copy, Eq, Show)
-pub enum Phase { Idle, Waiting, Countdown, Playing, Refused(protocol.Refusal), PeerLeft }
+pub enum Phase { Idle, Waiting, Countdown, Playing, GameOver, Refused(protocol.Refusal), PeerLeft }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Won, Lost, Tied }
+
+@derive(Copy, Eq, Show)
+pub struct GameResult {
+    pub outcome: Outcome
+    /// Ours, then the friend's.
+    pub scores: [core.Score; 2]
+}
 
 pub struct Session {
     pub phase: Phase
     pub code: str
     pub countdown: u32
-    /// Ours, then the other player's. Empty until the game starts.
+    /// Ours, then the other player's. Empty until the first game starts.
     pub boards: Vec<core.Board>
+    /// Games won so far: ours, then the friend's.
+    pub wins: [u16; 2]
+    /// The game just finished, until the next countdown.
+    pub result: Option<GameResult>
+    pub asked: bool
+    pub friend_asked: bool
+    /// Ticks in a game.
+    pub limit: u32
+    pub game: u8
+    /// Ticks spent waiting for the friend to finish.
+    priv idle: u32
     /// The other player's board stopped matching what they reported.
     pub broken: bool
     priv seat: u8
@@ -33,6 +54,8 @@ pub struct Session {
 pub fn Session.new() -> Session {
     Session {
         phase: .Idle, code: "", countdown: 0, boards: [], broken: false
+        wins: [0, 0], result: .None, asked: false, friend_asked: false, limit: core.GAME_TICKS
+        game: 0, idle: 0
         seat: 0, pending: [], outbox: [], spare: 0
         sideways: [], sideways_ticks: 0, dropping: false, dropping_ticks: 0
     }
@@ -46,15 +69,30 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
             s.phase = .Waiting
         }
         .Refused(why) => s.phase = .Refused(why)
-        .Start { first, second } => {
-            let (ours, theirs) = if s.seat == 0 { (first, second) } else { (second, first) }
+        .Start { ticks, deal } => {
+            let (ours, theirs) = if s.seat == 0 { (deal.first, deal.second) } else { (deal.second, deal.first) }
             s.boards = [core.Board.new(ours), core.Board.new(theirs)]
-            s.countdown = core.COUNTDOWN_TICKS
+            s.game = deal.game
+            s.limit = ticks
+            s.result = .None
+            s.asked = false
+            s.friend_asked = false
+            s.pending = []
+            s.idle = 0
             s.spare = 0
+            s.countdown = core.COUNTDOWN_TICKS
             s.phase = .Countdown
         }
+        .GameOver { winner, scores } => {
+            let us = s.seat.to_u64()
+            let outcome: Outcome = if winner is .Some(seat) { if seat == s.seat { .Won } else { .Lost } } else { .Tied }
+            match outcome { .Won => s.wins[0] += 1, .Lost => s.wins[1] += 1, .Tied => () }
+            s.result = .Some(GameResult { outcome, scores: [scores[us], scores[1 - us]] })
+            s.phase = .GameOver
+        }
+        .RematchAsked => s.friend_asked = true
         .PeerPlayed(log) => {
-            if s.boards.len() == 2 {
+            if s.boards.len() == 2 && log.game == s.game {
                 let ok = try { s.boards[1].replay(log.events, log.upto)?; true } catch { core.BadLog {} => false }
                 if !ok || s.boards[1].hash() != log.hash { s.broken = true }
             }
@@ -66,6 +104,12 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
             s.log(.Attacked(lines))
         }
     }
+}
+
+pub fn Session.ask_rematch(mut s: Session) {
+    if s.phase != .GameOver || s.asked { return }
+    s.asked = true
+    s.outbox.push(.Rematch)
 }
 
 pub fn Session.key_down(mut s: Session, action: core.Action) {
@@ -111,7 +155,7 @@ priv fn Session.repeat_keys(mut s: Session) {
 }
 
 pub fn Session.press(mut s: Session, action: core.Action) {
-    if s.phase != .Playing { return }
+    if s.phase != .Playing || s.boards[0].tick >= s.limit { return }
     s.boards[0].apply(action)
     s.log(.Did(action))
 }
@@ -132,6 +176,12 @@ pub fn Session.run(mut s: Session, elapsed_us: u32) {
                 if s.countdown == 0 { s.phase = .Playing }
             }
             .Playing => {
+                if s.boards[0].tick >= s.limit {
+                    // The friend may still be playing. Empty reports show we are here.
+                    s.idle += 1
+                    if s.idle % core.TICKS_PER_SECOND == 0 { s.report() }
+                    continue
+                }
                 s.boards[0].advance()
                 s.repeat_keys()
                 if s.boards[0].tick % REPORT_TICKS == 0 { s.report() }
@@ -148,5 +198,5 @@ pub fn Session.next_out(mut s: Session) -> Option<protocol.FromClient> {
 
 priv fn Session.report(mut s: Session) {
     let events = std.mem.take(mut s.pending)
-    s.outbox.push(.Played(protocol.Log { upto: s.boards[0].tick, hash: s.boards[0].hash(), events }))
+    s.outbox.push(.Played(protocol.Log { game: s.game, upto: s.boards[0].tick, hash: s.boards[0].hash(), events }))
 }

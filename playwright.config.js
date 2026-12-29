@@ -9,5 +9,6 @@ export default defineConfig({
   webServer: [
     { command: "./build/server", env: { PORT: "8123" }, url: "http://127.0.0.1:8123", reuseExistingServer: false },
     { command: "./build/server", env: { PORT: "8124", TEST_SEED: "31" }, url: "http://127.0.0.1:8124", reuseExistingServer: false },
+    { command: "./build/server", env: { PORT: "8125", TEST_SEED: "31", TEST_GAME_SECONDS: "12" }, url: "http://127.0.0.1:8125", reuseExistingServer: false },
   ],
 });

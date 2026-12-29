@@ -1,0 +1,27 @@
+/// When a game ends and who wins it.
+namespace core
+
+/// Two minutes.
+pub const GAME_TICKS: u32 = 7200
+pub const KOS_TO_WIN: u32 = 5
+
+@derive(Copy, Eq, Show)
+pub struct Score {
+    /// Times this player knocked the other one out.
+    pub kos: u32
+    pub sent: u32
+}
+
+pub fn game_over(a: Board, b: Board, limit: u32) -> bool {
+    a.kos >= KOS_TO_WIN || b.kos >= KOS_TO_WIN || (a.tick >= limit && b.tick >= limit)
+}
+
+pub fn scores(a: Board, b: Board) -> [Score; 2] {
+    [Score { kos: b.kos, sent: a.sent }, Score { kos: a.kos, sent: b.sent }]
+}
+
+/// The winner's place in `s`, or none for an exact tie.
+pub fn winner(s: [Score; 2]) -> Option<u8> {
+    let (a, b) = if s[0].kos == s[1].kos { (s[0].sent, s[1].sent) } else { (s[0].kos, s[1].kos) }
+    if a == b { .None } else { .Some(if a > b { 0 } else { 1 }) }
+}

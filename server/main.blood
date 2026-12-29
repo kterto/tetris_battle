@@ -33,10 +33,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Poll, std.sys.Ne
     // Browser tests need to know which pieces come.
     let fixed: Option<u64> = if std.sys.Env.var("TEST_SEED") is .Some(text) { (try std.num.parse_u64(text)).ok() } else { .None }
     if fixed is .Some(seed) { std.sys.Stdio.eprintln("WARNING: every game uses test seed $seed") }
+    let seconds = (try std.num.parse_u64(std.sys.Env.var("TEST_GAME_SECONDS") ?? "")).ok() ?? 0
+    let game_ticks = if seconds > 0 && seconds < 3600 { seconds.to_u32() * core.TICKS_PER_SECOND } else { core.GAME_TICKS }
+    if game_ticks != core.GAME_TICKS { std.sys.Stdio.eprintln("WARNING: games last $seconds seconds, for testing") }
     // Only this machine can connect unless told otherwise.
     let open_to_all = (std.sys.Env.var("HOST") ?? "127.0.0.1") == "0.0.0.0"
     try {
-        serve(port.to_u16(), open_to_all, fixed, load_assets()?)?
+        serve(port.to_u16(), open_to_all, fixed, game_ticks, load_assets()?)?
         ()
     } catch {
         e => std.sys.Stdio.eprintln("stopped: $e")
@@ -55,14 +58,14 @@ priv fn load_assets() -> Vec<Asset> needs { std.sys.Fs } fails { std.sys.IoError
     ]
 }
 
-priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, move assets: Vec<Asset>)
+priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, game_ticks: u32, move assets: Vec<Asset>)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Random, std.sys.Clock } fails { std.sys.IoError }
 {
     let bits: u32 = if open_to_all { 0 } else { 0x7f000001 }
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(bits), port), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(), fixed, assets }
+    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(game_ticks), fixed, assets }
     std.sys.Poll.register_fd(mut h.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     std.sys.Stdio.eprintln("http://localhost:$port")
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)

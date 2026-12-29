@@ -23,11 +23,25 @@ priv const MAX_EARLY_MS: u64 = 500
 
 priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
+@derive(Copy, Eq)
+priv enum Phase {
+    /// For the second player.
+    Waiting
+    /// From the countdown to the end of the game.
+    Playing
+    /// The game has ended. Holds who has asked for another.
+    Over([bool; 2])
+}
+
 priv struct Room {
     /// Connection numbers in seat order.
     players: Vec<u64>
+    phase: Phase
+    /// Goes up with every game, so late reports can be told apart.
+    game: u8
     /// Empty until both players are here.
     seats: Vec<Seat>
+    /// When this game's countdown starts.
     started_ms: u64
 }
 
@@ -55,9 +69,10 @@ pub struct Lobby {
     priv rooms: Map<str, Room>
     /// Which room each seated connection is in.
     priv seated: Map<u64, str>
+    priv game_ticks: u32
 }
 
-pub fn Lobby.new() -> Lobby { Lobby { rooms: Map.new(), seated: Map.new() } }
+pub fn Lobby.new(game_ticks: u32 = core.GAME_TICKS) -> Lobby { Lobby { rooms: Map.new(), seated: Map.new(), game_ticks } }
 
 pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<Letter> {
     let .Some(message) = (try protocol.FromClient.decode(bytes)).ok() else { return refuse(from, .BadMessage) }
@@ -67,8 +82,9 @@ pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<
         .Played(log) => {
             // The room can close while a report is on its way.
             if !l.seated.contains(from) { return [] }
-            l.play(from, log, fresh.now_ms)
+            l.play(from, log, fresh)
         }
+        .Rematch => l.rematch(from, fresh)
     }
 }
 
@@ -93,7 +109,7 @@ priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
     let n = fresh.code
     while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
     let code = room_code(n)
-    l.rooms.insert(code.clone(), Room { players: [from], seats: [], started_ms: 0 })
+    l.rooms.insert(code.clone(), Room { players: [from], phase: .Waiting, game: 0, seats: [], started_ms: 0 })
     l.seated.insert(from, code.clone())
     [Letter { to: from, message: .Seated { seat: 0, code } }]
 }
@@ -106,28 +122,32 @@ priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Lett
         out = refuse(from, .RoomFull)
     } else {
         room.players.push(from)
-        room.seats = [Seat { board: core.Board.new(fresh.first), owed: [] }, Seat { board: core.Board.new(fresh.second), owed: [] }]
-        room.started_ms = fresh.now_ms
         l.seated.insert(from, code.clone())
         out.push(Letter { to: from, message: .Seated { seat: 1, code: code.clone() } })
-        for p in room.players { out.push(Letter { to: p, message: .Start { first: fresh.first, second: fresh.second } }) }
+        out.append_move(room.start_game(l.game_ticks, fresh))
     }
     l.rooms.insert(code.clone(), move room)
     out
 }
 
-priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, now_ms: u64) -> Vec<Letter> {
+priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, fresh: Fresh) -> Vec<Letter> {
     let .Some(code) = l.seated.get_cloned(from) else { return [] }
     let .Some(room) = l.rooms.remove(code) else { return [] }
     let seat: u64 = if room.players[0] == from { 0 } else { 1 }
-    let verdict = room.judge(seat, log, now_ms)
+    // A report can cross with the news that its game has ended.
+    let stale = room.phase is .Over(_) || (room.phase == .Playing && log.game != room.game)
+    let verdict: Verdict = if stale { .Fine(0) } else { room.judge(seat, log, l.game_ticks, fresh.now_ms) }
+    let ended = !stale && verdict is .Fine(_) && core.game_over(room.seats[0].board, room.seats[1].board, l.game_ticks)
+    let result: Vec<Letter> = if ended { room.end_game() } else { [] }
     let players = room.players.clone()
     l.rooms.insert(move code, move room)
+    if stale { return [] }
     match verdict {
         .Fine(lines) => {
             let peer = players[1 - seat]
             let out: Vec<Letter> = [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
             if lines > 0 { out.push(Letter { to: peer, message: .Attacked(lines) }) }
+            out.append_move(result)
             out
         }
         .Cheated => {
@@ -144,10 +164,46 @@ priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, now_ms: u64) -> V
     }
 }
 
+priv fn Lobby.rematch(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
+    let .Some(code) = l.seated.get_cloned(from) else { return [] }
+    let .Some(room) = l.rooms.remove(code) else { return [] }
+    let seat: u64 = if room.players[0] == from { 0 } else { 1 }
+    let out: Vec<Letter> = []
+    if room.phase is .Over(before) && !before[seat] {
+        let asked = before
+        asked[seat] = true
+        if asked[1 - seat] { out = room.start_game(l.game_ticks, fresh) } else {
+            room.phase = .Over(asked)
+            out.push(Letter { to: room.players[1 - seat], message: .RematchAsked })
+        }
+    }
+    l.rooms.insert(move code, move room)
+    out
+}
+
+priv fn Room.tell_both(r: Room, message: protocol.FromServer) -> Vec<Letter> {
+    [Letter { to: r.players[0], message: message.clone() }, Letter { to: r.players[1], message: message.clone() }]
+}
+
+priv fn Room.start_game(mut r: Room, ticks: u32, fresh: Fresh) -> Vec<Letter> {
+    r.phase = .Playing
+    r.game = r.game.wrapping_add(1)
+    r.seats = [Seat { board: core.Board.new(fresh.first), owed: [] }, Seat { board: core.Board.new(fresh.second), owed: [] }]
+    r.started_ms = fresh.now_ms
+    r.tell_both(.Start { ticks, deal: protocol.Deal { game: r.game, first: fresh.first, second: fresh.second } })
+}
+
+priv fn Room.end_game(mut r: Room) -> Vec<Letter> {
+    let scores = core.scores(r.seats[0].board, r.seats[1].board)
+    r.phase = .Over([false, false])
+    r.tell_both(.GameOver { winner: core.winner(scores), scores })
+}
+
 /// Replays `log` on our copy of the board, checks it against the clock, and records what it sent.
-priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, now_ms: u64) -> Verdict {
+priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, limit: u32, now_ms: u64) -> Verdict {
     if r.seats.is_empty() { return .Cheated }
-    if log.upto > r.tick_at(now_ms + MAX_EARLY_MS) { return .Cheated }
+    if log.upto > std.num.min(r.tick_at(now_ms + MAX_EARLY_MS), limit) { return .Cheated }
+    for e in log.events { if e.what is .Did(_) && e.tick >= limit { return .Cheated } }
     let sent = r.seats[seat].board.sent
     if (try r.seats[seat].accept(log)).is_err() { return .Cheated }
     if now_ms > MAX_LATE_MS {

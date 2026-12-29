@@ -1,0 +1,210 @@
+namespace server
+
+/// One room with a short game, and an honest copy of both boards.
+priv struct Table {
+    lobby: Lobby
+    boards: Vec<core.Board>
+    game: u8
+    /// Attacks each player has been told about.
+    hits: Vec<Vec<u16>>
+    now_ms: u64
+    limit: u32
+}
+
+priv fn seat_two(limit: u32) -> Table {
+    let l = Lobby.new(limit)
+    let _ = pair(mut l)
+    Table { lobby: l, boards: [core.Board.new(11), core.Board.new(22)], game: 1, hits: [[], []], now_ms: 3_000, limit }
+}
+
+/// Moves one player to `upto`, dropping a piece at each of these ticks, and reports it.
+priv fn step(mut t: Table, seat: u64, upto: u32, drop_at: [u32]) -> Vec<Letter> {
+    let events: Vec<core.PlayerEvent> = []
+    for lines in t.hits[seat] { events.push(core.PlayerEvent { tick: t.boards[seat].tick, what: .Attacked(lines) }) }
+    t.hits[seat] = []
+    for tick in drop_at { events.push(core.PlayerEvent { tick, what: .Did(.HardDrop) }) }
+    let ok = try { t.boards[seat].replay(events, upto)?; true } catch { core.BadLog {} => false }
+    let log = protocol.Log { game: t.game, upto: if ok { upto } else { 0 }, hash: t.boards[seat].hash(), events }
+    let out = t.lobby.receive(seat + 1, protocol.FromClient.Played(move log).encode(), Fresh { now_ms: t.now_ms, code: 5, first: 33, second: 44 })
+    for letter in out {
+        if letter.message is .Attacked(lines) { t.hits[letter.to - 1].push(lines) }
+    }
+    out
+}
+
+priv fn result(got: [Letter]) -> Option<protocol.FromServer> {
+    for letter in got { if letter.message is .GameOver { .. } { return .Some(letter.message.clone()) } }
+    .None
+}
+
+priv fn wins(got: [Letter], seat: u8) -> bool {
+    if result(got) is .Some(m) { m is .GameOver { winner: .Some(w), .. } && w == seat } else { false }
+}
+
+/// Knocks `seat` out until the game ends.
+priv fn lose(mut t: Table, seat: u64) -> Vec<Letter> {
+    while true {
+        let tick = t.boards[seat].tick
+        t.now_ms += 100
+        let got = step(mut t, seat, tick + 6, [tick])
+        if result(got).is_some() || got.len() == 0 { return got }
+        t.now_ms += 1
+        let _ = step(mut t, 1 - seat, t.boards[seat].tick, [])
+    }
+    []
+}
+
+test "the fifth KO ends the game and tells both players the same" {
+    let t = seat_two(7_200)
+    let got = lose(mut t, 0)
+    let over: protocol.FromServer = .GameOver { winner: .Some(1), scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos: 5, sent: 0 }] }
+    assert got[1..] == [Letter { to: 1, message: over.clone() }, Letter { to: 2, message: over.clone() }]
+}
+
+test "time up waits for both players, then compares KOs" {
+    let t = seat_two(600)
+    t.now_ms = 13_000
+    let drops: Vec<u32> = []
+    for i in 0..12u32 { drops.push(i) }
+    assert result(step(mut t, 1, 600, drops)).is_none()
+    assert t.boards[1].kos == 1
+    assert result(step(mut t, 0, 599, [])).is_none()
+    assert wins(step(mut t, 0, 600, []), 0)
+}
+
+test "an exact tie ends the game without a winner" {
+    let t = seat_two(600)
+    t.now_ms = 13_000
+    let _ = step(mut t, 1, 600, [])
+    let got = step(mut t, 0, 600, [])
+    assert result(got) is .Some(m) && m is .GameOver { winner: .None, scores: _ }
+}
+
+test "nobody plays past the limit" {
+    let a = seat_two(600)
+    a.now_ms = 13_600
+    assert step(mut a, 1, 603, [])[0].message == .Refused(.BadMessage)
+    let b = seat_two(600)
+    b.now_ms = 13_000
+    assert step(mut b, 1, 600, []).len() == 1
+    assert step(mut b, 1, 600, [600])[0].message == .Refused(.BadMessage)
+}
+
+test "a player who has finished can wait for a slow friend, but not for ever" {
+    let b = seat_two(600)
+    b.now_ms = 13_000
+    let _ = step(mut b, 0, 590, [])
+    let _ = step(mut b, 1, 600, [])
+    b.now_ms = 22_800
+    assert step(mut b, 1, 600, []).len() == 1
+    b.now_ms = 23_000
+    assert step(mut b, 1, 600, [])[0].message == .Refused(.TooLate)
+}
+
+priv fn ask(mut t: Table, who: u64) -> Vec<Letter> {
+    t.lobby.receive(who, protocol.FromClient.Rematch.encode(), Fresh { now_ms: t.now_ms, code: 5, first: 55, second: 66 })
+}
+
+/// Both players ask for another game, and its countdown passes.
+priv fn play_again(mut t: Table) -> Vec<Letter> {
+    let _ = ask(mut t, 1)
+    let got = ask(mut t, 2)
+    t.boards = [core.Board.new(55), core.Board.new(66)]
+    t.hits = [[], []]
+    t.game += 1
+    t.now_ms += 3_000
+    got
+}
+
+test "another game starts when both players ask, however many there were" {
+    let t = seat_two(7_200)
+    assert ask(mut t, 1).len() == 0
+    for game in 2..6u8 {
+        let loser: u64 = if game == 3 { 1 } else { 0 }
+        assert wins(lose(mut t, loser), (1 - loser).to_u8())
+        assert ask(mut t, 1) == [Letter { to: 2, message: .RematchAsked }]
+        assert ask(mut t, 1).len() == 0
+        let deal = protocol.Deal { game, first: 55, second: 66 }
+        assert play_again(mut t) == [
+            Letter { to: 1, message: .Start { ticks: 7_200, deal } },
+            Letter { to: 2, message: .Start { ticks: 7_200, deal } },
+        ]
+        assert ask(mut t, 2).len() == 0
+    }
+}
+
+test "another game can follow a tie" {
+    let t = seat_two(600)
+    t.now_ms = 13_000
+    let _ = step(mut t, 1, 600, [])
+    let _ = step(mut t, 0, 600, [])
+    assert play_again(mut t).len() == 2
+    assert step(mut t, 0, 0, []).len() == 1
+}
+
+test "reports from the game before are ignored" {
+    let t = seat_two(7_200)
+    let _ = lose(mut t, 0)
+    let _ = play_again(mut t)
+    t.game = 1
+    assert step(mut t, 1, 0, []).len() == 0
+    t.game = 2
+    assert step(mut t, 1, 0, []).len() == 1
+}
+
+test "another game starts with a countdown" {
+    let t = seat_two(7_200)
+    let _ = lose(mut t, 0)
+    let _ = play_again(mut t)
+    t.now_ms -= 1_000
+    assert step(mut t, 0, 3, [])[0].message == .Refused(.BadMessage)
+}
+
+test "nothing can be played between games, and leaving still tells the friend" {
+    let t = seat_two(7_200)
+    let _ = lose(mut t, 0)
+    assert step(mut t, 1, t.boards[1].tick, []).len() == 0
+    assert t.lobby.leave(1) == [Letter { to: 2, message: .PeerLeft }]
+}
+
+test "random games always finish, with the winner the scores name" {
+    let ties: u64 = 0
+    let by_time: u64 = 0
+    let by_kos: u64 = 0
+    for seed in 0..60u64 {
+        let r = seed * 7919 + 1
+        let t = seat_two(600)
+        let done = false
+        for _ in 0..4_000u64 {
+            let seat = scatter(mut r) % 2
+            // Neither player gets far ahead of the other.
+            if t.boards[seat].tick > t.boards[1 - seat].tick + 30 { seat = 1 - seat }
+            let from = t.boards[seat].tick
+            let upto = std.num.min(from + 15, 600)
+            let drops: Vec<u32> = []
+            // Some players are far quicker than others, so both endings happen.
+            if from < 600 && scatter(mut r) % 100 < (seed % 5) * 24 + seat * 10 { for _ in 0..scatter(mut r) % 4 + 1 { drops.push(from) } }
+            t.now_ms += 125
+            let before = [t.boards[0].clone(), t.boards[1].clone()]
+            let got = step(mut t, seat, upto, drops)
+            assert got.len() > 0
+            assert !(got[0].message is .Refused(_))
+            if result(got) is .Some(m) && m is .GameOver { winner, scores } {
+                assert winner == core.winner(scores)
+                assert scores[0].sent >= before[0].sent && scores[1].sent >= before[1].sent
+                if winner.is_none() { ties += 1 }
+                if scores[0].kos == 5 || scores[1].kos == 5 { by_kos += 1 } else { by_time += 1 }
+                done = true
+                break
+            }
+        }
+        assert done
+    }
+    assert ties > 0 && by_time > 10 && by_kos > 10
+}
+
+@overflow(wrap)
+priv fn scatter(mut r: u64) -> u64 {
+    r = r * 6364136223846793005 + 1442695040888963407
+    r >> 33
+}

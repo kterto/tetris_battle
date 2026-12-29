@@ -5,7 +5,7 @@ priv const SECOND: u32 = 1_000_000
 priv fn started(seat: u8) -> Session {
     let s = Session.new()
     s.receive(.Seated { seat, code: "ABC234" })
-    s.receive(.Start { first: 11, second: 22 })
+    s.receive(.Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 11, second: 22 } })
     s
 }
 
@@ -110,7 +110,7 @@ test "two sessions show the same two boards" (seed: u64, mut t: std.Tape) {
 
 test "a report that does not add up is noticed" {
     let s = playing(0)
-    s.receive(.PeerPlayed(protocol.Log { upto: 3, hash: 1, events: [] }))
+    s.receive(.PeerPlayed(protocol.Log { game: 1, upto: 3, hash: 1, events: [] }))
     assert s.broken
 }
 
@@ -209,4 +209,101 @@ test "losing the keyboard lets go of every key" {
     let y = s.boards[0].piece.y
     s.release_all()
     assert drift(mut s, 30) == 0 && s.boards[0].piece.y == y
+}
+
+priv fn deal(game: u8) -> protocol.Deal { protocol.Deal { game, first: 33, second: 44 } }
+
+priv const FINAL: [core.Score; 2] = [core.Score { kos: 5, sent: 9 }, core.Score { kos: 1, sent: 2 }]
+
+test "the game stops at the limit, while empty reports go on" {
+    let s = Session.new()
+    s.receive(.Seated { seat: 0, code: "ABC234" })
+    s.receive(.Start { ticks: 60, deal: deal(1) })
+    s.run(4 * SECOND)
+    assert s.boards[0].tick == 60 && s.phase == .Playing
+    let x = s.boards[0].piece.x
+    s.key_down(.Left)
+    s.run(SECOND)
+    assert s.boards[0].tick == 60 && s.boards[0].piece.x == x
+    let last: u32 = 0
+    let extra: u64 = 0
+    while s.next_out() is .Some(m) {
+        if m is .Played(log) {
+            assert log.game == 1 && log.upto >= last
+            if log.upto == last { extra += 1 }
+            last = log.upto
+        }
+    }
+    assert last == 60 && extra >= 1 && extra < 10
+}
+
+test "a result stays with the finished boards until both want another game" {
+    let s = playing(0)
+    s.press(.HardDrop)
+    let old = s.boards[0].clone()
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.press(.HardDrop)
+    s.run(60 * SECOND)
+    assert s.phase == .GameOver && s.boards[0] == old
+    while s.next_out().is_some() {}
+    s.ask_rematch()
+    s.ask_rematch()
+    assert s.asked && s.next_out() == .Some(.Rematch) && s.next_out() == .None
+    s.receive(.RematchAsked)
+    assert s.friend_asked
+    s.receive(.Start { ticks: 7_200, deal: deal(2) })
+    assert s.phase == .Countdown && s.countdown == 180 && s.result.is_none() && !s.asked && !s.friend_asked
+    assert s.boards[0] == core.Board.new(33) && s.boards[1] == core.Board.new(44)
+    s.run(4 * SECOND)
+    assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.upto == 3
+}
+
+test "the last keys of a game do not count in the next one" {
+    let s = playing(0)
+    while s.next_out().is_some() {}
+    s.press(.Left)
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.Start { ticks: 7_200, deal: deal(2) })
+    s.run(4 * SECOND)
+    assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.events.is_empty()
+}
+
+test "the match counts the games each player won, without an end" {
+    let s = playing(1)
+    for (winner, want) in [(Option.Some(1u8), [1u16, 0u16]), (.Some(0), [1, 1]), (.None, [1, 1]), (.Some(1), [2, 1]), (.Some(1), [3, 1])] {
+        s.receive(.GameOver { winner, scores: FINAL })
+        assert s.phase == .GameOver && s.wins == want
+        s.receive(.Start { ticks: 7_200, deal: deal(2) })
+        assert s.phase == .Countdown && s.wins == want
+    }
+}
+
+test "the result is told from our side" {
+    for seat in 0..2u8 {
+        let s = playing(seat)
+        s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+        assert s.result is .Some(r) && r.outcome == (if seat == 0 { Outcome.Won } else { Outcome.Lost })
+        assert s.result is .Some(r) && r.scores[seat.to_u64()] == FINAL[0]
+        assert s.wins[seat.to_u64()] == 1 && s.wins[1 - seat.to_u64()] == 0
+    }
+    let s = playing(0)
+    s.receive(.GameOver { winner: .None, scores: FINAL })
+    assert s.result is .Some(r) && r.outcome == .Tied
+    assert s.wins == [0, 0]
+}
+
+test "reports from the game before do not touch the new boards" {
+    let a = playing(0)
+    let b = playing(1)
+    b.run(SECOND)
+    a.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    a.receive(.Start { ticks: 7_200, deal: deal(2) })
+    let _ = relay(mut b, mut a)
+    assert !a.broken && a.boards[1].tick == 0
+}
+
+test "a rematch can only be asked for after a game" {
+    let s = playing(0)
+    s.ask_rematch()
+    assert !s.asked && s.next_out().is_none()
 }

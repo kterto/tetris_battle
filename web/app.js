@@ -1,5 +1,5 @@
 // Glue only: keys, socket and canvas. Every rule lives in the WebAssembly module.
-const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left"];
+const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
   "The game stopped because one player was out of contact for 10 seconds."];
 const KEYS = {
@@ -9,8 +9,12 @@ const KEYS = {
 const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b", "#8d959c", "#8d959c"];
 const BOMB = 9, METER_LINES = 20;
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 229, VIEW = 440, BUFFER = 4096;
+const CODE = 12, OURS = 18, THEIRS = 229, MATCH = 440, VIEW = 450, BUFFER = 4096;
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, CELLS = 11, GHOST = 10;
+
+// Inside the match part of the view.
+const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
+const LAST_SECONDS = 10, GO_TICKS = 45;
 
 const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
@@ -143,9 +147,40 @@ function paintSide(view, at, side, nextCount) {
 }
 
 function playingStatus(view) {
+  if (view[MATCH + CLOCK] + view[MATCH + CLOCK + 1] === 0) return "Time! Waiting for your friend to finish…";
   if (view[3]) return "Your friend's board may be wrong.";
   if (view[OURS + KNOCKED]) return "You were knocked out!";
   return view[THEIRS + KNOCKED] ? "KO! You knocked out your friend." : "";
+}
+
+/** What the banner says as [headline, detail], or nothing. */
+function bannerText(phase, view, match, ourTick) {
+  if (phase === "countdown") return [String(view[2]), `Game ${match[GAME]}`];
+  if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
+  if (phase !== "gameover") return;
+  const lines = (at) => view[at + SENT] + 256 * view[at + SENT + 1];
+  const reason = ["Same KOs and same lines. Nobody scores.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
+  const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${lines(OURS)} to ${lines(THEIRS)}`;
+  const headline = ["", "You win!", "You lose", "It's a tie"][match[RESULT]];
+  const rematch = ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]];
+  return [headline, `${reason}\n${score}${rematch}`];
+}
+
+function paintMatch(phase, view, ourTick) {
+  const match = view.subarray(MATCH);
+  const seconds = match[CLOCK] + 256 * match[CLOCK + 1];
+  write("clock", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+  $("clock").classList.toggle("short", seconds <= LAST_SECONDS);
+  write("our-wins", match[OUR_WINS] + 256 * match[OUR_WINS + 1]);
+  write("their-wins", match[THEIR_WINS] + 256 * match[THEIR_WINS + 1]);
+  const text = bannerText(phase, view, match, ourTick);
+  $("banner").hidden = !text;
+  if (text) {
+    write("headline", text[0]);
+    write("detail", text[1]);
+  }
+  $("rematch").hidden = phase !== "gameover" || (match[REMATCH] & 1) === 1;
+  return text;
 }
 
 function show() {
@@ -154,20 +189,25 @@ function show() {
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
   const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
-  const started = phase === "countdown" || phase === "playing" || phase === "left";
+  const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "left";
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
   $("game").hidden = !started;
+  $("score").hidden = !started;
   $("keys").hidden = !started;
   if ($("link").value !== location.href) $("link").value = location.href;
+  const ourTick = numbers.getUint32(4, true);
+  let banner;
   if (started) {
     paintSide(view, OURS, "our", 5);
     paintSide(view, THEIRS, "their", 1);
+    banner = paintMatch(phase, view, ourTick);
   }
   const status = {
     waiting: "Waiting for your friend…",
     countdown: String(view[2]),
     playing: playingStatus(view),
+    gameover: banner?.[0],
     refused: REFUSALS[view[1]],
     left: "Your friend left the game.",
   }[phase];
@@ -175,7 +215,7 @@ function show() {
   if (lost && !ended) $("status").textContent = "The connection was lost.";
   else if (status !== undefined && $("status").textContent !== status) $("status").textContent = status;
   Object.assign(document.body.dataset, {
-    phase, broken: view[3], ourTick: numbers.getUint32(4, true), theirTick: numbers.getUint32(8, true),
+    phase, broken: view[3], ourTick, theirTick: numbers.getUint32(8, true),
   });
 }
 
@@ -213,6 +253,7 @@ $("join").onsubmit = (e) => {
   e.preventDefault();
   join($("code").value);
 };
+$("rematch").onclick = () => wasm.client_rematch(session);
 $("copy").onclick = async () => {
   await navigator.clipboard.writeText($("link").value);
   $("copy").textContent = "Copied";

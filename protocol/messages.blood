@@ -4,6 +4,8 @@ pub const CODE_LEN: u64 = 6
 pub const MAX_EVENTS: u64 = 255
 /// Marks garbage in a log, where an action's number would be.
 priv const ATTACKED: u8 = 8
+/// Stands for no winner.
+priv const NOBODY: u8 = 2
 
 @derive(Copy, Eq, Show)
 pub struct Malformed {}
@@ -11,6 +13,8 @@ pub struct Malformed {}
 /// A stretch of one player's game: what they did up to tick `upto`, and their board's hash there.
 @derive(Eq, Show)
 pub struct Log {
+    /// Which game this belongs to, from its `Deal`.
+    pub game: u8
     pub upto: u32
     pub hash: u64
     pub events: Vec<core.PlayerEvent>
@@ -21,6 +25,16 @@ pub enum FromClient {
     Create
     Join(str)
     Played(Log)
+    /// Asks for another game.
+    Rematch
+}
+
+/// What a new game needs: its number, counted from 1 without a break, and one seed per seat.
+@derive(Copy, Eq, Show)
+pub struct Deal {
+    pub game: u8
+    pub first: u64
+    pub second: u64
 }
 
 @derive(Copy, Eq, Show)
@@ -30,8 +44,12 @@ pub enum Refusal { UnknownRoom, RoomFull, BadMessage, TooLate }
 pub enum FromServer {
     Seated { seat: u8, code: str }
     Refused(Refusal)
-    /// Both players are here. One seed per seat.
-    Start { first: u64, second: u64 }
+    /// A game begins, and lasts at most `ticks`.
+    Start { ticks: u32, deal: Deal }
+    /// Scores are in seat order. No winner means a tie.
+    GameOver { winner: Option<u8>, scores: [core.Score; 2] }
+    /// The other player wants another game.
+    RematchAsked
     PeerPlayed(Log)
     PeerLeft
     /// The other player sent this many lines of garbage.
@@ -50,6 +68,7 @@ pub fn FromClient.encode(m: FromClient) -> std.bytes.Bytes {
             out.push_byte(3)
             put_log(mut out, log)
         }
+        .Rematch => out.push_byte(4)
     }
     out
 }
@@ -60,6 +79,7 @@ pub fn FromClient.decode(b: [u8]) -> FromClient fails { Malformed } {
         1 => .Create
         2 => .Join(r.code(b)?)
         3 => .Played(r.log(b)?)
+        4 => .Rematch
         _ => fail Malformed {}
     }
     r.end(b)?
@@ -78,11 +98,20 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
             out.push_byte(2)
             out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
         }
-        .Start { first, second } => {
+        .Start { ticks, deal } => {
             out.push_byte(3)
-            out.push_u64_le(first)
-            out.push_u64_le(second)
+            out.push_u32_le(ticks)
+            put_deal(mut out, deal)
         }
+        .GameOver { winner, scores } => {
+            out.push_byte(7)
+            out.push_byte(winner ?? NOBODY)
+            for s in scores {
+                out.push_byte(s.kos.to_u8())
+                out.push_u16_le(std.num.min(s.sent, 65535).to_u16())
+            }
+        }
+        .RematchAsked => out.push_byte(8)
         .PeerPlayed(log) => {
             out.push_byte(4)
             put_log(mut out, log)
@@ -106,12 +135,20 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
         }
         2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, 4 => .TooLate, _ => fail Malformed {} })
         3 => {
-            let first = r.u64(b)?
-            .Start { first, second: r.u64(b)? }
+            let ticks = r.u32(b)?
+            if ticks == 0 { fail Malformed {} }
+            .Start { ticks, deal: r.deal(b)? }
         }
         4 => .PeerPlayed(r.log(b)?)
         5 => .PeerLeft
         6 => .Attacked(r.lines(b)?)
+        7 => {
+            let winner: Option<u8> = match r.byte(b)? { 0 => .Some(0), 1 => .Some(1), 2 => .None, _ => fail Malformed {} }
+            let first = r.score(b)?
+            let second = r.score(b)?
+            .GameOver { winner, scores: [first, second] }
+        }
+        8 => .RematchAsked
         _ => fail Malformed {}
     }
     r.end(b)?
@@ -136,7 +173,14 @@ pub fn action_of(number: u8) -> Option<core.Action> {
     }
 }
 
+priv fn put_deal(mut out: std.bytes.Bytes, deal: Deal) {
+    out.push_byte(deal.game)
+    out.push_u64_le(deal.first)
+    out.push_u64_le(deal.second)
+}
+
 priv fn put_log(mut out: std.bytes.Bytes, log: Log) requires log.events.len() <= MAX_EVENTS {
+    out.push_byte(log.game)
     out.push_u32_le(log.upto)
     out.push_u64_le(log.hash)
     out.push_byte(log.events.len().to_u8())
@@ -166,6 +210,17 @@ priv fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { Malformed } { b[r.take
 priv fn Reader.u32(mut r: Reader, b: [u8]) -> u32 fails { Malformed } { std.bytes.load_u32_le(b, r.take(b, 4)?) }
 priv fn Reader.u64(mut r: Reader, b: [u8]) -> u64 fails { Malformed } { std.bytes.load_u64_le(b, r.take(b, 8)?) }
 
+priv fn Reader.deal(mut r: Reader, b: [u8]) -> Deal fails { Malformed } {
+    let game = r.byte(b)?
+    let first = r.u64(b)?
+    Deal { game, first, second: r.u64(b)? }
+}
+
+priv fn Reader.score(mut r: Reader, b: [u8]) -> core.Score fails { Malformed } {
+    let kos = r.byte(b)?.to_u32()
+    core.Score { kos, sent: std.bytes.load_u16_le(b, r.take(b, 2)?).to_u32() }
+}
+
 priv fn Reader.lines(mut r: Reader, b: [u8]) -> u16 fails { Malformed } {
     let lines = std.bytes.load_u16_le(b, r.take(b, 2)?)
     if lines == 0 { fail Malformed {} }
@@ -182,6 +237,7 @@ priv fn Reader.code(mut r: Reader, b: [u8]) -> str fails { Malformed } {
 }
 
 priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
+    let game = r.byte(b)?
     let upto = r.u32(b)?
     let hash = r.u64(b)?
     let events: Vec<core.PlayerEvent> = []
@@ -193,7 +249,7 @@ priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
         }
         events.push(core.PlayerEvent { tick, what })
     }
-    Log { upto, hash, events }
+    Log { game, upto, hash, events }
 }
 
 priv fn Reader.end(r: Reader, b: [u8]) fails { Malformed } {
