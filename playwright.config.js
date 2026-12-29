@@ -6,5 +6,8 @@ export default defineConfig({
   fullyParallel: true,
   workers: 4,
   use: { baseURL: "http://127.0.0.1:8123", viewport: { width: 1100, height: 850 } },
-  webServer: { command: "./build/server", env: { PORT: "8123" }, url: "http://127.0.0.1:8123", reuseExistingServer: false },
+  webServer: [
+    { command: "./build/server", env: { PORT: "8123" }, url: "http://127.0.0.1:8123", reuseExistingServer: false },
+    { command: "./build/server", env: { PORT: "8124", TEST_SEED: "31" }, url: "http://127.0.0.1:8124", reuseExistingServer: false },
+  ],
 });

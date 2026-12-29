@@ -4,20 +4,41 @@ pub const COLS: i32 = 10
 pub const ROWS: i32 = 40
 /// Rows above this one are hidden.
 pub const TOP: i32 = 20
+pub const TICKS_PER_SECOND: u32 = 60
 pub const TICKS_PER_ROW: u32 = 60
 /// How long a landed piece waits before it locks.
 pub const LOCK_TICKS: u32 = 30
 /// How many times a move or turn can restart that wait.
 pub const MAX_RESTARTS: u32 = 15
 pub const PREVIEW: u64 = 5
+/// How long both players wait before the first piece falls.
+pub const COUNTDOWN_TICKS: u32 = 180
+/// How long a knocked-out board stands still.
+pub const KO_TICKS: u32 = 60
+/// Square values above the seven kinds.
+pub const GARBAGE: u8 = 8
+pub const BOMB: u8 = 9
+
+/// Lines sent for clearing 0 to 4 rows with one piece. More rows count as four.
+priv const ATTACK: [u32; 5] = [0, 0, 1, 2, 4]
+/// Extra lines for the 1st, 2nd, 3rd... clear in a row. Longer runs keep the last value.
+priv const COMBO: [u32; 8] = [0, 1, 1, 2, 2, 3, 3, 4]
 
 @derive(Copy, Eq, Show)
 pub enum Action { Left, Right, SoftDrop, HardDrop, Clockwise, CounterClockwise, Hold }
 
+/// Something in a player's log.
+@derive(Copy, Eq, Show)
+pub enum Happening {
+    Did(Action)
+    /// This many lines of garbage arrived.
+    Attacked(u16)
+}
+
 @derive(Copy, Eq, Show)
 pub struct PlayerEvent {
     pub tick: u32
-    pub action: Action
+    pub what: Happening
 }
 
 /// A log that could not have come from an honest client.
@@ -35,16 +56,27 @@ pub struct Piece {
 
 @derive(Eq, Show)
 pub struct Board {
-    /// Row by row from the top. 0 is empty, 1 to 7 is a piece kind.
+    /// Row by row from the top. 0 is empty, 1 to 7 is a piece kind, then `GARBAGE` and `BOMB`.
     pub cells: Vec<u8>
     pub piece: Piece
     pub tick: u32
-    pub over: bool
+    /// Times knocked out.
+    pub kos: u32
+    /// Ticks left of the latest KO.
+    pub frozen: u32
     /// The kind set aside, or 0.
     pub held: u8
     /// Kinds still to come, soonest first. Never fewer than `PREVIEW`.
     pub queue: Vec<u8>
+    /// Lines of garbage that have arrived but not landed.
+    pub waiting: u32
+    /// Lines sent to the other player so far.
+    pub sent: u32
+    /// Clears in a row.
+    priv streak: u32
     priv rng: u64
+    /// Picks bomb columns. Separate from `rng`, so garbage never changes the piece order.
+    priv junk: u64
     /// Ticks since the last row fallen.
     priv fall: u32
     /// Ticks since landing.
@@ -58,12 +90,17 @@ pub struct Board {
 pub fn Board.new(seed: u64) -> Board {
     let b = Board {
         cells: Vec.filled((COLS * ROWS).to_u64(), 0)
-        piece: Piece { kind: 1, turn: 0, x: 0, y: 0 }
+        piece: SPAWN
         tick: 0
-        over: false
+        kos: 0
+        frozen: 0
         held: 0
         queue: []
+        waiting: 0
+        sent: 0
+        streak: 0
         rng: seed
+        junk: seed ^ 0x6a09e667f3bcc909
         fall: 0
         landed: 0
         restarts: 0
@@ -96,7 +133,7 @@ priv fn Piece.square(p: Piece, at: (i32, i32)) -> (i32, i32) {
 
 /// Does what the player asked, at the current tick.
 pub fn Board.apply(mut b: Board, action: Action) {
-    if b.over { return }
+    if b.frozen > 0 { return }
     match action {
         .Left => { let _ = b.shift(0 - 1, 0) }
         .Right => { let _ = b.shift(1, 0) }
@@ -111,10 +148,19 @@ pub fn Board.apply(mut b: Board, action: Action) {
     }
 }
 
+/// Garbage arrives. It lands with the next piece that clears nothing.
+pub fn Board.attacked(mut b: Board, lines: u16) {
+    b.waiting += lines.to_u32()
+}
+
 /// Moves time forward by one tick.
 pub fn Board.advance(mut b: Board) {
     b.tick += 1
-    if b.over { return }
+    if b.frozen > 0 {
+        b.frozen -= 1
+        if b.frozen == 0 { b.recover() }
+        return
+    }
     if b.can_fall() {
         b.fall += 1
         if b.fall < TICKS_PER_ROW { return }
@@ -131,7 +177,10 @@ pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails { BadL
     for e in events {
         if e.tick < b.tick || e.tick > upto { fail BadLog {} }
         while b.tick < e.tick { b.advance() }
-        b.apply(e.action)
+        match e.what {
+            .Did(action) => b.apply(action)
+            .Attacked(lines) => b.attacked(lines)
+        }
     }
     if upto < b.tick { fail BadLog {} }
     while b.tick < upto { b.advance() }
@@ -142,13 +191,13 @@ pub fn Board.hash(b: Board) -> u64 {
     let h: u64 = 0xcbf29ce484222325
     for c in b.cells { h = mix(h, c.to_u64()) }
     for v in [b.piece.kind.to_u64(), b.piece.turn.to_u64(), b.piece.x.to_u64(), b.piece.y.to_u64()] { h = mix(h, v) }
-    for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32()] { h = mix(h, v.to_u64()) }
+    for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32(), b.waiting, b.sent, b.streak, b.kos, b.frozen] { h = mix(h, v.to_u64()) }
     for kind in b.queue { h = mix(h, kind.to_u64()) }
-    h = mix(mix(h, b.rng), b.held.to_u64())
-    h = mix(h, if b.hold_used { 1 } else { 0 })
-    mix(h, if b.over { 1 } else { 0 })
+    h = mix(mix(mix(h, b.rng), b.junk), b.held.to_u64())
+    mix(h, if b.hold_used { 1 } else { 0 })
 }
 
+priv const SPAWN: Piece = Piece { kind: 1, turn: 0, x: 3, y: TOP - 1 }
 priv const I: u8 = 1
 priv const O: u8 = 2
 
@@ -245,22 +294,85 @@ priv fn Board.lock(mut b: Board) {
         b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind
         if c.1 >= TOP { seen = true }
     }
-    b.clear_rows()
+    let cleared = b.set_off_bombs() + b.clear_rows()
+    if cleared > 0 { b.attack(cleared) } else {
+        b.streak = 0
+        b.land_garbage()
+    }
     b.spawn_next()
-    if !seen { b.over = true }
+    if !seen && b.frozen == 0 { b.knock_out() }
 }
 
-priv fn Board.clear_rows(mut b: Board) {
-    let to = ROWS - 1
-    for up in 0..ROWS {
-        let from = ROWS - 1 - up
-        let full = true
-        for x in 0..COLS { if b.at(x, from) == 0 { full = false } }
-        if full { continue }
-        for x in 0..COLS { b.cells[(to * COLS + x).to_u64()] = b.at(x, from) }
-        to -= 1
+priv fn Board.knock_out(mut b: Board) {
+    b.kos += 1
+    b.frozen = KO_TICKS
+    b.waiting = 0
+    b.streak = 0
+}
+
+/// Ends a KO: the garbage goes, the player's own stack stays if there is room to play, and the blocked piece returns.
+priv fn Board.recover(mut b: Board) {
+    for y in 0..ROWS { if b.at(0, y) >= GARBAGE { b.remove_row(y) } }
+    let hidden = b.cells[..(TOP * COLS).to_u64()]
+    let room = true
+    for c in hidden { if c != 0 { room = false } }
+    if !room || !fits(b, Piece { kind: b.piece.kind, ..SPAWN }) { b.cells = Vec.filled((COLS * ROWS).to_u64(), 0) }
+    b.spawn(b.piece.kind)
+}
+
+priv fn Board.attack(mut b: Board, cleared: i32) {
+    let lines = ATTACK[std.num.min(cleared, 4).to_u64()] + COMBO[std.num.min(b.streak.to_u64(), COMBO.len() - 1)]
+    let cancelled = std.num.min(lines, b.waiting)
+    b.waiting -= cancelled
+    b.sent += lines - cancelled
+    b.streak += 1
+}
+
+/// Pushes the stack up by the waiting rows, each with a bomb in a random column.
+priv fn Board.land_garbage(mut b: Board) {
+    let rows = std.num.min(b.waiting, ROWS.to_u32()).to_i32()
+    b.waiting = 0
+    if rows == 0 { return }
+    for i in 0..((ROWS - rows) * COLS).to_u64() { b.cells[i] = b.cells[i + (rows * COLS).to_u64()] }
+    for y in ROWS - rows..ROWS {
+        let bomb = (random(mut b.junk) % COLS.to_u64()).to_i32()
+        for x in 0..COLS { b.cells[(y * COLS + x).to_u64()] = if x == bomb { BOMB } else { GARBAGE } }
     }
-    for i in 0..((to + 1) * COLS).to_u64() { b.cells[i] = 0 }
+}
+
+/// Removes the row under the piece just placed while that row's bomb is touching it. Returns how many.
+priv fn Board.set_off_bombs(mut b: Board) -> i32 {
+    let gone: i32 = 0
+    while true {
+        let row: i32 = 0
+        for c in b.piece.cells() {
+            let below = c.1 + gone + 1
+            if below < ROWS && b.at(c.0, below) == BOMB { row = below }
+        }
+        if row == 0 { break }
+        b.remove_row(row)
+        gone += 1
+    }
+    gone
+}
+
+/// Removes full rows and returns how many. Garbage has no gaps, but only a bomb removes it.
+priv fn Board.clear_rows(mut b: Board) -> i32 {
+    let gone: i32 = 0
+    for y in 0..ROWS {
+        let full = true
+        for x in 0..COLS { if b.at(x, y) == 0 || b.at(x, y) >= GARBAGE { full = false } }
+        if full {
+            b.remove_row(y)
+            gone += 1
+        }
+    }
+    gone
+}
+
+priv fn Board.remove_row(mut b: Board, row: i32) {
+    for up in 0..row { for x in 0..COLS { b.cells[((row - up) * COLS + x).to_u64()] = b.at(x, row - up - 1) } }
+    for x in 0..COLS { b.cells[x.to_u64()] = 0 }
 }
 
 priv fn Board.spawn_next(mut b: Board) {
@@ -271,13 +383,13 @@ priv fn Board.spawn_next(mut b: Board) {
 }
 
 priv fn Board.spawn(mut b: Board, kind: u8) {
-    b.piece = Piece { kind, turn: 0, x: 3, y: TOP - 1 }
+    b.piece = Piece { kind, ..SPAWN }
     b.fall = 0
     b.landed = 0
     b.restarts = 0
     b.lowest = b.piece.y
     b.hold_used = false
-    if !fits(b, b.piece) { b.over = true }
+    if !fits(b, b.piece) { b.knock_out() }
 }
 
 /// One of each kind, shuffled.
@@ -285,7 +397,7 @@ priv fn Board.add_bag(mut b: Board) {
     let bag: [u8; 7] = [1, 2, 3, 4, 5, 6, 7]
     for done in 0..6u64 {
         let i = 6 - done
-        let j = b.random() % (i + 1)
+        let j = random(mut b.rng) % (i + 1)
         let kind = bag[i]
         bag[i] = bag[j]
         bag[j] = kind
@@ -295,9 +407,9 @@ priv fn Board.add_bag(mut b: Board) {
 
 /// splitmix64.
 @overflow(wrap)
-priv fn Board.random(mut b: Board) -> u64 {
-    b.rng += 0x9e3779b97f4a7c15
-    let z = b.rng
+priv fn random(mut state: u64) -> u64 {
+    state += 0x9e3779b97f4a7c15
+    let z = state
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
     z = (z ^ (z >> 27)) * 0x94d049bb133111eb
     z ^ (z >> 31)

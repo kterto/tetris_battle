@@ -2,6 +2,8 @@ namespace protocol
 
 pub const CODE_LEN: u64 = 6
 pub const MAX_EVENTS: u64 = 255
+/// Marks garbage in a log, where an action's number would be.
+priv const ATTACKED: u8 = 8
 
 @derive(Copy, Eq, Show)
 pub struct Malformed {}
@@ -22,7 +24,7 @@ pub enum FromClient {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Refusal { UnknownRoom, RoomFull, BadMessage }
+pub enum Refusal { UnknownRoom, RoomFull, BadMessage, TooLate }
 
 @derive(Eq, Show)
 pub enum FromServer {
@@ -32,6 +34,8 @@ pub enum FromServer {
     Start { first: u64, second: u64 }
     PeerPlayed(Log)
     PeerLeft
+    /// The other player sent this many lines of garbage.
+    Attacked(u16)
 }
 
 pub fn FromClient.encode(m: FromClient) -> std.bytes.Bytes {
@@ -72,7 +76,7 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
         }
         .Refused(why) => {
             out.push_byte(2)
-            out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3 })
+            out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4 })
         }
         .Start { first, second } => {
             out.push_byte(3)
@@ -84,6 +88,10 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
             put_log(mut out, log)
         }
         .PeerLeft => out.push_byte(5)
+        .Attacked(lines) => {
+            out.push_byte(6)
+            out.push_u16_le(lines)
+        }
     }
     out
 }
@@ -96,13 +104,14 @@ pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
             if seat > 1 { fail Malformed {} }
             .Seated { seat, code: r.code(b)? }
         }
-        2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, _ => fail Malformed {} })
+        2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, 4 => .TooLate, _ => fail Malformed {} })
         3 => {
             let first = r.u64(b)?
             .Start { first, second: r.u64(b)? }
         }
         4 => .PeerPlayed(r.log(b)?)
         5 => .PeerLeft
+        6 => .Attacked(r.lines(b)?)
         _ => fail Malformed {}
     }
     r.end(b)?
@@ -133,7 +142,13 @@ priv fn put_log(mut out: std.bytes.Bytes, log: Log) requires log.events.len() <=
     out.push_byte(log.events.len().to_u8())
     for e in log.events {
         out.push_u32_le(e.tick)
-        out.push_byte(number_of(e.action))
+        match e.what {
+            .Did(action) => out.push_byte(number_of(action))
+            .Attacked(lines) => {
+                out.push_byte(ATTACKED)
+                out.push_u16_le(lines)
+            }
+        }
     }
 }
 
@@ -151,6 +166,12 @@ priv fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { Malformed } { b[r.take
 priv fn Reader.u32(mut r: Reader, b: [u8]) -> u32 fails { Malformed } { std.bytes.load_u32_le(b, r.take(b, 4)?) }
 priv fn Reader.u64(mut r: Reader, b: [u8]) -> u64 fails { Malformed } { std.bytes.load_u64_le(b, r.take(b, 8)?) }
 
+priv fn Reader.lines(mut r: Reader, b: [u8]) -> u16 fails { Malformed } {
+    let lines = std.bytes.load_u16_le(b, r.take(b, 2)?)
+    if lines == 0 { fail Malformed {} }
+    lines
+}
+
 priv fn Reader.code(mut r: Reader, b: [u8]) -> str fails { Malformed } {
     let start = r.take(b, CODE_LEN)?
     let code = b[start..start + CODE_LEN]
@@ -166,8 +187,11 @@ priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
     let events: Vec<core.PlayerEvent> = []
     for _ in 0..r.byte(b)?.to_u64() {
         let tick = r.u32(b)?
-        let action = action_of(r.byte(b)?) ?? fail Malformed {}
-        events.push(core.PlayerEvent { tick, action })
+        let number = r.byte(b)?
+        let what: core.Happening = if number == ATTACKED { .Attacked(r.lines(b)?) } else {
+            .Did(action_of(number) ?? fail Malformed {})
+        }
+        events.push(core.PlayerEvent { tick, what })
     }
     Log { upto, hash, events }
 }

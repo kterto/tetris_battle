@@ -4,15 +4,15 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user tries Cycle 2 (`make run`, then http://localhost:8080 in two windows). After they agree, start Cycle 3.
+**Next action:** merge the pull request from `cycle-3`. The user decides whether the look and sound (Cycle 8) come before Cycle 4. Then start the next branch from `main`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
 | Cycle | What a player can do afterwards | State |
 |---|---|---|
 | 1 | Open a link, join a friend, see both boards move | done |
-| 2 | Play the full falling-block game side by side | built and proven, waiting for the user |
-| 3 | Attack the friend and score KOs | not started |
+| 2 | Play the full falling-block game side by side | done |
+| 3 | Attack the friend and score KOs | done |
 | 4 | Win a best-of-3 match and rematch | not started |
 | 5 | Play a friend over the internet | not started |
 | 6 | Use T-spins and back-to-backs | not started |
@@ -25,7 +25,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 2. Work on one cycle at a time, in order. Do not start the next until every proof box is checked.
 3. Use TDD for each behavior box. Write the test, run it, see it fail for the expected reason, write the least code that passes, then refactor.
 4. Check a box only when it is true now. A behavior box needs a passing test. A proof box needs its evidence in `docs/evidence/cycle-N/`.
-5. Commit after each green behavior.
+5. Work on a branch named `cycle-N`, made from an up-to-date `main`. Commit after each green behavior. When every proof box except the user check is ticked, push the branch and open a pull request to `main`. It is merged after the user has played the cycle and agrees.
 6. Before ending a session, update the status table, the next action and the session log.
 7. If a rule here turns out wrong, change it here first, then in the tests.
 
@@ -46,11 +46,14 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Board | 10 wide, 20 visible rows, plus hidden rows above | V, hidden rows A |
 | Shown | Ghost piece, hold, 5 next pieces; only 1 next piece for the opponent | V |
 | Start | Round banner, then 3, 2, 1, GO | V |
-| Garbage row | 9 solid cells and 1 bomb, at a random column | V |
+| Garbage row | 9 solid cells and 1 bomb. Every row picks its own random column, even within one attack | V |
 | Bomb | A piece that locks directly on top of a bomb removes that row. It counts as a cleared line: it starts or continues a combo, and the combo bonus sends garbage | U |
 | Bomb chain | If the piece then rests on another bomb, that row goes too, in the same clear | A |
 | KO | Any top-out scores a KO for the opponent, even a self-inflicted one. The player's garbage, on the board and incoming, is removed and play continues | V, U |
-| KO with no room left | If the stack still blocks the spawn after garbage is removed, clear the whole board | A |
+| KO with no room left | If the player's own stack still reaches above the visible rows, or blocks the spawn, clear the whole board | A |
+| KO pause | The knocked-out board freezes for 1 second under a KO sign, then its garbage goes and it plays on. The other board never stops. In V2 the sign shows at 1:37 and play is back at 1:36 | pause V, exact length A |
+| Attack from bombs | Bomb rows and full rows cleared by one piece are added together, then read from the attack table. Five or more count as four | A |
+| Lines sent | Counts only garbage that gets past cancelling | A |
 | 5 KOs ends the round | V2 ends at once on KO 5 with 0:35 left, and says "you scored 5 KOs" | V |
 | Exact tie | Nobody scores and the round is replayed | A |
 | Piece order | Each player gets their own random sequence | V, U |
@@ -59,7 +62,7 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Gravity and lock | 1 row per second, 500 ms lock delay, at most 15 delay resets | A |
 | Key repeat | Sideways starts after 10 ticks (167 ms), then every 2 ticks (33 ms). Down moves every 2 ticks | A |
 | Lock above the visible rows | Counts as a top-out | A |
-| Incoming garbage | Waits in a visible meter, can be cancelled by attacking, and lands on the next lock that clears nothing | meter V, timing A |
+| Incoming garbage | Waits in a visible meter, can be cancelled by attacking, and all of it lands on the next lock that clears nothing | meter V, timing A |
 
 Attack values. Keep them in one table so they are easy to tune. "Measured" means read from the "lines sent" counter in V2.
 
@@ -97,7 +100,7 @@ Server: one thread and one poll loop, `std.sys` sockets, with the WebSocket hand
 **A board is a pure function of a seed and an ordered event log.** The game runs at 60 ticks per second:
 
 ```rust
-pub struct PlayerEvent { pub tick: u32, pub action: Action }  // Cycle 3 adds incoming garbage
+pub struct PlayerEvent { pub tick: u32, pub what: Happening }  // Did(Action) or Attacked(lines)
 pub fn Board.apply(mut b: Board, action: Action)
 pub fn Board.advance(mut b: Board)
 pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails BadLog
@@ -173,7 +176,7 @@ Story: we both play a complete game side by side.
 
 Proof:
 - [x] All shared proof items except the user check
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 - [x] Thousands of random games never break the board's invariants (no overlaps, no full rows left, exactly 4 cells per piece)
 - [x] A scripted game clears 1, 2, 3 and 4 lines on both screens
 
@@ -181,22 +184,58 @@ Proof:
 
 Story: my clears bury my friend in garbage until I score a KO, and they play on.
 
-- [ ] Core: attack table for ordinary clears
-- [ ] Core: garbage rows with bombs, applied at the logged tick
-- [ ] Core: bombs clear rows, including one after another, and count as cleared lines
-- [ ] Core: combo counter and bonus; ordinary and bomb clears both feed it
-- [ ] Core: my attack cancels incoming garbage before it sends any
-- [ ] Core: KO removes garbage and play continues; full clear when there is no room
-- [ ] Server: route each attack once and count lines sent and KOs
-- [ ] Server: refuse logs that ignore garbage or run ahead of the clock
-- [ ] Client: garbage meter, lines sent, KO counter, KO overlay
+### Design
 
-Proof:
-- [ ] All shared proof items
-- [ ] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
-- [ ] A scripted combo that includes a bomb clear sends exactly the garbage the table says
-- [ ] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
-- [ ] A tampered client cannot dodge garbage
+What one attack does, end to end:
+
+1. My piece locks and clears rows. My board works out the attack, cancels my own waiting garbage with it, and adds the rest to `sent`.
+2. The server replays my log. `sent` rose by n, so it queues n lines against my friend and sends them `Attacked { lines: n }`.
+3. My friend's client records "n lines arrived" in its own log, at its current tick. The garbage waits in the meter.
+4. The server checks that entry against its queue. My screen gets the same entry with the next relayed log, so it shows the same garbage.
+
+Decisions:
+
+- **Log entries.** `PlayerEvent.action` becomes `what: Happening`, either `Did(Action)` or `Attacked(lines)`. The keyboard can only produce the first.
+- **Cells.** 8 is garbage and 9 is a bomb. A garbage row has no empty cell, so the full-row check must skip it.
+- **Bomb columns** come from a second random stream in the board, seeded from the same seed. Garbage therefore never changes a player's piece order, and no message carries columns.
+- **Order inside a lock:** place the piece; set off bombs under it, again and again while it drops onto another; clear full rows; count the combo; cancel; if nothing cleared, land the waiting garbage; check for a top-out; spawn.
+- **KO.** `over` is removed. `Board` gains `waiting`, `streak`, `sent`, `kos` (times knocked out) and `frozen` (ticks left). All of them go into the hash. My KO count is my friend's `kos`. Keys do nothing while frozen. Garbage that arrives while frozen waits for afterwards.
+- **Server time.** The lobby gets the current time with each message, so tests can set it. The server uses Blood's `std.sys.Clock`.
+- **Cheating by not cooperating.** A log may not run more than half a second ahead of the server's clock. A player may be at most 10 seconds behind, both in reporting and in accepting an attack. The friend's reports trigger that check, so silence does not help either. Past the limit the room closes with a clear message. A cheater can still delay garbage by up to 10 seconds. A tighter limit would throw out honest players on a bad connection. Cycle 7 turns this ending into a pause.
+- **Scripted browser tests** need known pieces. The server gets a `TEST_SEED` setting, used only by the test runner, and prints a warning when it is on.
+
+### Work, in order
+
+Each slice ends green and committed. The game stays playable after every one.
+
+1. Attack reaches the friend
+   - [x] Core: attack table for ordinary clears, combo counter and bonus
+   - [x] Core: garbage arrives at its logged tick, waits, and lands on the next lock that clears nothing
+   - [x] Protocol: `Attacked` message and log entry; bad ones are rejected
+   - [x] Server: route each attack once, in order
+   - [x] Client: record attacks, draw garbage and bombs, and show the meter and lines sent on both boards
+2. Bombs and cancelling
+   - [x] Core: bombs clear rows, including one after another, and count as cleared lines
+   - [x] Core: ordinary and bomb clears both feed the combo
+   - [x] Core: my attack cancels waiting garbage before it sends any
+3. KO
+   - [x] Core: a top-out freezes the board, removes garbage and plays on; full clear when there is no room
+   - [x] Client: KO sign and KO counter on both screens
+   - [x] Replace the Cycle 2 browser test that plays until "Both boards are full", because boards no longer end
+4. Server rules
+   - [x] Refuse logs that skip, change, invent or reorder an attack
+   - [x] Refuse logs that run ahead of the clock, and close the room when a player falls too far behind
+
+### Proof
+
+- [x] All shared proof items except the user check
+- [x] The user plays it and agrees
+- [x] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
+- [x] A scripted combo that includes a bomb clear sends exactly the garbage the table says
+- [x] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
+- [x] A tampered client cannot dodge garbage: it skips an attack, shrinks it, or goes silent, and the server ends the game each time
+- [x] Thousands of random two-player games with attacks: garbage sent always equals garbage waiting, landed or removed by cancelling or a KO, and piece order never changes
+- [x] An honest game survives a 5-second network stall in the middle of an attack
 
 ## Cycle 4. Win a match
 
@@ -262,6 +301,8 @@ Story: it feels like an arcade battle.
 
 - [ ] Agree the look with the user from 2 or 3 sketches before building. Keep the reference's layout; use an original name, logo and art
 - [ ] Clear, attack, KO and countdown effects; sounds with a mute button
+- [ ] A more polished, beautiful page, with animations, as the user asked after Cycle 3
+- [ ] A favicon
 - [ ] Settings: change keys, repeat delay and repeat rate, saved in the browser
 - [ ] Reduced-motion support, and pieces that can be told apart without color
 
@@ -296,3 +337,6 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Built and proved Cycle 1; see `docs/evidence/cycle-1/README.md`. Playwright is pinned to 1.66.0 because its browser was already on the Mac. Next: the user plays it, then Cycle 2.
 - 2026-12-29: The user tried Cycle 1 and found that the friend's board froze. Fixed: a hidden page no longer stops its game. Next: the user confirms the fix, then Cycle 2.
 - 2026-12-29: The user confirmed Cycle 1. Built and proved Cycle 2; see `docs/evidence/cycle-2/README.md`. A full board simply stops for now; KOs come in Cycle 3. Next: the user plays it.
+- 2026-12-29: The user confirmed Cycle 2, and it was pushed to GitHub. Planned Cycle 3 in detail. The stills of V1 and V2 showed that bombs in one attack sit in different columns, and that a KO stops the board for about a second. Next: approval, then slice 1.
+- 2026-12-29: The user approved the Cycle 3 plan, and asked for one branch and one pull request per cycle. Built and proved Cycle 3 on `cycle-3`; see `docs/evidence/cycle-3/README.md`. Next: the user plays it, then the merge.
+- 2026-12-29: The user played Cycle 3 and is happy with how it plays. They asked for sound, a favicon, and a more polished look with animations; added to Cycle 8. Next: the merge, and the order of the next cycles.

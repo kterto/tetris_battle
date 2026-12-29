@@ -78,17 +78,6 @@ test "a piece left alone falls to the floor and locks" {
     assert filled(b) == 4
 }
 
-test "the game is over when a new piece has no room" {
-    let b = Board.new(3)
-    for _ in 0..60u64 { b.apply(.HardDrop) }
-    assert b.over
-    let before = b.hash()
-    b.apply(.HardDrop)
-    b.advance()
-    assert b.tick == 1
-    assert b.over && filled(b) <= 100 && before != 0
-}
-
 test "seeds give different games" {
     let kinds: Set<u8> = Set.new()
     for s in 0..40u64 { kinds.insert(Board.new(s).piece.kind) }
@@ -102,7 +91,7 @@ test "replaying the log gives the same board" (seed: u64, mut t: std.Tape) {
         if t.pick(5) == 0 {
             let action: Action = match t.pick(3) { 0 => .Left, 1 => .Right, _ => .HardDrop }
             live.apply(action)
-            log.push(PlayerEvent { tick: live.tick, action })
+            log.push(PlayerEvent { tick: live.tick, what: .Did(action) })
         }
         live.advance()
     }
@@ -122,10 +111,10 @@ test "the hash notices one moved piece" {
 }
 
 test "replay refuses events out of order or past the end" {
-    let late: Vec<PlayerEvent> = [PlayerEvent { tick: 9, action: .Left }]
+    let late: Vec<PlayerEvent> = [PlayerEvent { tick: 9, what: .Did(.Left) }]
     let c = Board.new(1)
     assert (try c.replay(late, 5)).is_err()
-    let swapped: Vec<PlayerEvent> = [PlayerEvent { tick: 4, action: .Left }, PlayerEvent { tick: 2, action: .Left }]
+    let swapped: Vec<PlayerEvent> = [PlayerEvent { tick: 4, what: .Did(.Left) }, PlayerEvent { tick: 2, what: .Did(.Left) }]
     let d = Board.new(1)
     assert (try d.replay(swapped, 5)).is_err()
     let b = Board.new(1)

@@ -43,12 +43,39 @@ test "we see five of our next pieces and one of the friend's" {
     for i in 1..5u64 { assert v.view_of()[THEIRS + NEXT + i] == 0 }
 }
 
-test "the view carries the held piece and a finished board" {
+test "the view carries the held piece and a KO" {
     let s = fresh()
     assert view(s).view_of()[OURS + HELD] == 0 && view(s).view_of()[OURS] == 0
     s.boards[0].held = 6
-    s.boards[1].over = true
+    s.boards[1].frozen = 9
+    s.boards[1].kos = 2
     let v = view(s)
     assert v.view_of()[OURS + HELD] == 6 && v.view_of()[OURS] == 0
     assert v.view_of()[THEIRS] == 1 && v.len() == VIEW_LEN
+    // Their knock-outs are our score.
+    assert v.view_of()[OURS + KOS] == 2 && v.view_of()[THEIRS + KOS] == 0
+}
+
+test "the view carries waiting garbage and lines sent for both boards" {
+    let s = fresh()
+    s.boards[0].waiting = 3
+    s.boards[0].sent = 515
+    s.boards[1].waiting = 400
+    s.boards[1].sent = 7
+    let v = view(s)
+    assert v.view_of()[OURS + WAITING] == 3 && v.view_of()[THEIRS + WAITING] == 255
+    assert std.bytes.load_u16_le(v, OURS + SENT) == 515 && std.bytes.load_u16_le(v, THEIRS + SENT) == 7
+}
+
+test "garbage and bombs are drawn on both boards" {
+    let s = fresh()
+    for seat in 0..2u64 {
+        s.boards[seat].attacked(2)
+        s.boards[seat].apply(.HardDrop)
+    }
+    let v = view(s)
+    for at in [OURS, THEIRS] {
+        let cells = v.view_of()[at + CELLS..at + CELLS + 200]
+        assert count(cells, core.GARBAGE, core.GARBAGE) == 18 && count(cells, core.BOMB, core.BOMB) == 2
+    }
 }

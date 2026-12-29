@@ -1,9 +1,10 @@
 /// Rooms, with no sockets: connection numbers and messages in, messages out.
 namespace server
 
-/// Unpredictable numbers for one call, drawn by the caller.
+/// The time and some unpredictable numbers for one call, drawn by the caller.
 @derive(Copy)
 pub struct Fresh {
+    pub now_ms: u64
     pub code: u64
     pub first: u64
     pub second: u64
@@ -15,15 +16,39 @@ pub struct Letter {
     pub message: protocol.FromServer
 }
 
-/// 10 seconds. A client reports far more often than this.
-priv const MAX_TICKS_AT_ONCE: u32 = 600
+/// How long a player may go without reporting, or without accepting an attack.
+priv const MAX_LATE_MS: u64 = 10_000
+/// How far ahead of our clock a player may be, because clocks differ a little.
+priv const MAX_EARLY_MS: u64 = 500
 
 priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 priv struct Room {
     /// Connection numbers in seat order.
     players: Vec<u64>
-    boards: Vec<core.Board>
+    /// Empty until both players are here.
+    seats: Vec<Seat>
+    started_ms: u64
+}
+
+priv struct Seat {
+    board: core.Board
+    /// Attacks sent to this player that are not in their log yet, oldest first.
+    owed: Vec<Owed>
+}
+
+@derive(Copy)
+priv struct Owed {
+    lines: u16
+    sent_ms: u64
+}
+
+@derive(Copy)
+priv enum Verdict {
+    /// Lines of garbage this log sent to the other player.
+    Fine(u16)
+    Cheated
+    TooLate
 }
 
 pub struct Lobby {
@@ -42,12 +67,7 @@ pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<
         .Played(log) => {
             // The room can close while a report is on its way.
             if !l.seated.contains(from) { return [] }
-            if (try l.play(from, log)).ok() is .Some(peer) {
-                return [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
-            }
-            let out = refuse(from, .BadMessage)
-            out.append_move(l.leave(from))
-            out
+            l.play(from, log, fresh.now_ms)
         }
     }
 }
@@ -73,7 +93,7 @@ priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
     let n = fresh.code
     while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
     let code = room_code(n)
-    l.rooms.insert(code.clone(), Room { players: [from], boards: [] })
+    l.rooms.insert(code.clone(), Room { players: [from], seats: [], started_ms: 0 })
     l.seated.insert(from, code.clone())
     [Letter { to: from, message: .Seated { seat: 0, code } }]
 }
@@ -86,7 +106,8 @@ priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Lett
         out = refuse(from, .RoomFull)
     } else {
         room.players.push(from)
-        room.boards = [core.Board.new(fresh.first), core.Board.new(fresh.second)]
+        room.seats = [Seat { board: core.Board.new(fresh.first), owed: [] }, Seat { board: core.Board.new(fresh.second), owed: [] }]
+        room.started_ms = fresh.now_ms
         l.seated.insert(from, code.clone())
         out.push(Letter { to: from, message: .Seated { seat: 1, code: code.clone() } })
         for p in room.players { out.push(Letter { to: p, message: .Start { first: fresh.first, second: fresh.second } }) }
@@ -95,22 +116,69 @@ priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Lett
     out
 }
 
-/// Replays `log` on the server's copy of the board, and returns the other player.
-priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log) -> u64 fails { core.BadLog } {
-    let .Some(code) = l.seated.get_cloned(from) else { fail core.BadLog {} }
-    let .Some(room) = l.rooms.remove(code) else { fail core.BadLog {} }
+priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, now_ms: u64) -> Vec<Letter> {
+    let .Some(code) = l.seated.get_cloned(from) else { return [] }
+    let .Some(room) = l.rooms.remove(code) else { return [] }
     let seat: u64 = if room.players[0] == from { 0 } else { 1 }
-    let ok = room.boards.len() == 2 && try { check_log(mut room.boards[seat], log)?; true } catch { core.BadLog {} => false }
-    let peer = if ok { room.players[1 - seat] } else { 0 }
+    let verdict = room.judge(seat, log, now_ms)
+    let players = room.players.clone()
     l.rooms.insert(move code, move room)
-    if !ok { fail core.BadLog {} }
-    peer
+    match verdict {
+        .Fine(lines) => {
+            let peer = players[1 - seat]
+            let out: Vec<Letter> = [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
+            if lines > 0 { out.push(Letter { to: peer, message: .Attacked(lines) }) }
+            out
+        }
+        .Cheated => {
+            let out = refuse(from, .BadMessage)
+            out.append_move(l.leave(from))
+            out
+        }
+        .TooLate => {
+            let _ = l.leave(from)
+            let out: Vec<Letter> = []
+            for p in players { out.push(Letter { to: p, message: .Refused(.TooLate) }) }
+            out
+        }
+    }
 }
 
-priv fn check_log(mut b: core.Board, log: protocol.Log) fails { core.BadLog } {
-    if log.upto < b.tick || log.upto - b.tick > MAX_TICKS_AT_ONCE { fail core.BadLog {} }
-    b.replay(log.events, log.upto)?
-    if b.hash() != log.hash { fail core.BadLog {} }
+/// Replays `log` on our copy of the board, checks it against the clock, and records what it sent.
+priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, now_ms: u64) -> Verdict {
+    if r.seats.is_empty() { return .Cheated }
+    if log.upto > r.tick_at(now_ms + MAX_EARLY_MS) { return .Cheated }
+    let sent = r.seats[seat].board.sent
+    if (try r.seats[seat].accept(log)).is_err() { return .Cheated }
+    if now_ms > MAX_LATE_MS {
+        let oldest = now_ms - MAX_LATE_MS
+        for s in r.seats {
+            if s.board.tick < r.tick_at(oldest) { return .TooLate }
+            if s.owed.len() > 0 && s.owed[0].sent_ms < oldest { return .TooLate }
+        }
+    }
+    let lines = (r.seats[seat].board.sent - sent).to_u16()
+    if lines > 0 { r.seats[1 - seat].owed.push(Owed { lines, sent_ms: now_ms }) }
+    .Fine(lines)
+}
+
+/// The tick a player in perfect time would be at.
+priv fn Room.tick_at(r: Room, ms: u64) -> u32 {
+    let ticks = (std.num.max(ms, r.started_ms) - r.started_ms) * core.TICKS_PER_SECOND.to_u64() / 1000
+    (std.num.max(ticks, core.COUNTDOWN_TICKS.to_u64()) - core.COUNTDOWN_TICKS.to_u64()).to_u32()
+}
+
+priv fn Seat.accept(mut s: Seat, log: protocol.Log) fails { core.BadLog } {
+    let accepted: u64 = 0
+    for e in log.events {
+        if e.what is .Attacked(lines) {
+            if accepted == s.owed.len() || s.owed[accepted].lines != lines { fail core.BadLog {} }
+            accepted += 1
+        }
+    }
+    s.owed = s.owed[accepted..].to_vec()
+    s.board.replay(log.events, log.upto)?
+    if s.board.hash() != log.hash { fail core.BadLog {} }
 }
 
 priv fn room_code(n: u64) -> str {

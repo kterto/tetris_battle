@@ -5,13 +5,14 @@ priv fn sample_log() -> Log {
         upto: 70_000
         hash: 0xfedcba9876543210
         events: [
-            core.PlayerEvent { tick: 1, action: .Left },
-            core.PlayerEvent { tick: 1, action: .Right },
-            core.PlayerEvent { tick: 5, action: .SoftDrop },
-            core.PlayerEvent { tick: 5, action: .Clockwise },
-            core.PlayerEvent { tick: 5, action: .CounterClockwise },
-            core.PlayerEvent { tick: 5, action: .Hold },
-            core.PlayerEvent { tick: 69_999, action: .HardDrop },
+            core.PlayerEvent { tick: 1, what: .Did(.Left) },
+            core.PlayerEvent { tick: 1, what: .Did(.Right) },
+            core.PlayerEvent { tick: 5, what: .Did(.SoftDrop) },
+            core.PlayerEvent { tick: 5, what: .Did(.Clockwise) },
+            core.PlayerEvent { tick: 5, what: .Did(.CounterClockwise) },
+            core.PlayerEvent { tick: 5, what: .Did(.Hold) },
+            core.PlayerEvent { tick: 6, what: .Attacked(300) },
+            core.PlayerEvent { tick: 69_999, what: .Did(.HardDrop) },
         ]
     }
 }
@@ -23,9 +24,9 @@ priv fn client_samples() -> Vec<FromClient> {
 priv fn server_samples() -> Vec<FromServer> {
     [
         .Seated { seat: 1, code: "ABC234" },
-        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage),
+        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate),
         .Start { first: std.u64.MAX, second: 7 },
-        .PeerPlayed(sample_log()), .PeerLeft,
+        .PeerPlayed(sample_log()), .PeerLeft, .Attacked(1), .Attacked(65535),
     ]
 }
 
@@ -56,7 +57,7 @@ test "random bytes never crash the reader" (seed: u64, mut t: std.Tape) {
     for _ in 0..200u64 {
         let junk: Vec<u8> = []
         for _ in 0..t.pick(40) { junk.push(t.pick(256).to_u8()) }
-        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(6).to_u8() }
+        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(7).to_u8() }
         // Whatever is accepted must mean exactly one thing.
         if (try FromClient.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
         if (try FromServer.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
@@ -78,4 +79,10 @@ test "every action has its own number and no other number is one" {
     }
     assert seen.len() == 7
     assert action_of(0) == .None && action_of(8) == .None && action_of(255) == .None
+}
+
+test "an attack of no lines is refused" {
+    assert (try FromServer.decode(FromServer.Attacked(0).encode())).is_err()
+    let empty = Log { upto: 1, hash: 0, events: [core.PlayerEvent { tick: 1, what: .Attacked(0) }] }
+    assert (try FromClient.decode(FromClient.Played(move empty).encode())).is_err()
 }
