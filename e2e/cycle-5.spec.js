@@ -26,7 +26,15 @@ test("each player has their own theme, during play and after a reload", async ({
   expect(await boardColor(ada)).toBe(EMPTY);
   const dialog = await settings(ada);
   await expect(dialog).toContainText("The game keeps running");
-  await dialog.getByLabel("Daylight").check();
+  // At once, not only when a piece happens to move.
+  const repainted = await ada.evaluate(async () => {
+    const look = () => ["ours", "theirs", "our-next", "their-next"].map((id) => document.getElementById(id).toDataURL());
+    const before = look();
+    document.querySelector("[value=daylight]").click();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return look().map((now, i) => now !== before[i]);
+  });
+  expect(repainted).toEqual([true, true, true, true]);
   await expect.poll(() => boardColor(ada)).toBe(WHITE);
   await expect.poll(() => boardColor(ada, "#theirs")).toBe(WHITE);
   await shot(ada, "settings-daylight");

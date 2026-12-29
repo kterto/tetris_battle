@@ -324,6 +324,8 @@ test "cues tell what changed since the last time, once" {
     assert s.cues() == CUE_LANDED
     s.receive(.Attacked(2))
     assert s.cues() == CUE_HIT
+    s.boards[0].waiting = 1
+    assert s.cues() == 0
 }
 
 test "falling and a wall make no sound" {
