@@ -1,20 +1,9 @@
-import { test, expect, body, image, startGame, playing } from "./game.js";
+import { test, expect, body, image, bothPlaying, grid } from "./game.js";
 
 const EMPTY = "38,41,44", GHOST = "27,29,31", SQUARE = "255,212,59";
 
-/** The colour in the middle of each of the 200 squares, read from the screen. */
-const grid = (page, id) => page.locator(id).evaluate((canvas) => {
-  const g = canvas.getContext("2d");
-  return Array.from({ length: 200 }, (_, i) => [...g.getImageData((i % 10) * 30 + 15, Math.floor(i / 10) * 30 + 15, 1, 1).data.slice(0, 3)].join());
-});
 const filled = (cells) => cells.flatMap((c, i) => (c === EMPTY || c === GHOST ? [] : [i]));
 const columns = (cells) => filled(cells).map((i) => i % 10);
-
-async function bothPlaying(visit) {
-  const { ada, bob } = await startGame(visit);
-  await Promise.all([playing(ada), playing(bob)]);
-  return { ada, bob };
-}
 
 /** Brings the piece fully into view, and swaps out the square, which looks the same turned. */
 async function showPiece(page) {

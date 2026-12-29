@@ -1,0 +1,140 @@
+namespace core
+
+/// Empties the board, then drops a piece that clears exactly `rows` rows.
+priv fn clear_with_one_piece(mut b: Board, rows: i32) {
+    b.cells = Vec.filled(400, 0)
+    for y in ROWS - rows..ROWS { for x in 0..COLS { if x != 5 { put(mut b, x, y) } } }
+    b.piece = Piece { kind: 1, turn: 1, x: 3, y: 19 }
+    b.apply(.HardDrop)
+}
+
+/// Drops a square on an empty floor, which clears nothing.
+priv fn drop_square(mut b: Board) {
+    b.piece = Piece { kind: 2, turn: 0, x: 3, y: 19 }
+    b.apply(.HardDrop)
+}
+
+/// The bomb's column in row `y`, or -1 when `y` is not a garbage row.
+priv fn bomb_in(b: Board, y: i32) -> i32 {
+    let at: i32 = 0 - 1
+    let solid: u64 = 0
+    for x in 0..COLS {
+        if b.at(x, y) == BOMB { at = x }
+        if b.at(x, y) == GARBAGE { solid += 1 }
+    }
+    if solid == 9 { at } else { 0 - 1 }
+}
+
+priv fn garbage_rows(b: Board) -> i32 {
+    let n: i32 = 0
+    for y in 0..ROWS { if bomb_in(b, y) >= 0 { n += 1 } }
+    n
+}
+
+test "clearing 1, 2, 3 and 4 rows sends 0, 1, 2 and 4" {
+    let sent: [u32; 4] = [0, 1, 2, 4]
+    for rows in 1..=4i32 {
+        let b = Board.new(1)
+        clear_with_one_piece(mut b, rows)
+        assert b.sent == sent[(rows - 1).to_u64()]
+    }
+}
+
+test "each further clear in a row adds the measured bonus" {
+    let b = Board.new(1)
+    let total: [u32; 10] = [0, 1, 2, 4, 6, 9, 12, 16, 20, 24]
+    for n in 0..10u64 {
+        clear_with_one_piece(mut b, 1)
+        assert b.sent == total[n]
+    }
+}
+
+test "the reference video's combo adds up: a four, then seven more clears" {
+    let b = Board.new(1)
+    clear_with_one_piece(mut b, 4)
+    for _ in 0..7u64 { clear_with_one_piece(mut b, 1) }
+    assert b.sent == 4 + 16
+}
+
+test "a piece that clears nothing ends the combo" {
+    let b = Board.new(1)
+    clear_with_one_piece(mut b, 1)
+    clear_with_one_piece(mut b, 1)
+    assert b.sent == 1
+    drop_square(mut b)
+    clear_with_one_piece(mut b, 1)
+    assert b.sent == 1
+    clear_with_one_piece(mut b, 1)
+    assert b.sent == 2
+}
+
+test "garbage waits, then lands under the stack" {
+    let b = Board.new(1)
+    put(mut b, 0, 39)
+    b.attacked(3)
+    b.attacked(1)
+    wait(mut b, 100)
+    assert b.waiting == 4 && garbage_rows(b) == 0
+    drop_square(mut b)
+    assert b.waiting == 0 && garbage_rows(b) == 4
+    for y in 36..40i32 { assert bomb_in(b, y) >= 0 }
+    assert b.at(0, 35) == 1 && b.at(4, 35) == 2 && b.at(5, 34) == 2
+    assert count(b) == 45
+}
+
+test "a clear holds garbage back" {
+    let b = Board.new(1)
+    b.attacked(2)
+    clear_with_one_piece(mut b, 1)
+    assert b.waiting == 2 && garbage_rows(b) == 0
+}
+
+test "every garbage row picks its own bomb column" {
+    let seen: Set<i32> = Set.new()
+    let straight: u64 = 0
+    for seed in 0..100u64 {
+        let b = Board.new(seed)
+        b.attacked(4)
+        drop_square(mut b)
+        for y in 36..40i32 { seen.insert(bomb_in(b, y)) }
+        if bomb_in(b, 36) == bomb_in(b, 37) && bomb_in(b, 37) == bomb_in(b, 38) && bomb_in(b, 38) == bomb_in(b, 39) { straight += 1 }
+    }
+    assert seen.len() == 10 && !seen.contains(0 - 1) && straight < 5
+}
+
+test "garbage never changes which pieces come" (seed: u64) {
+    let a = Board.new(seed)
+    let b = Board.new(seed)
+    for _ in 0..40u64 {
+        a.cells = Vec.filled(400, 0)
+        b.cells = Vec.filled(400, 0)
+        b.attacked(2)
+        a.apply(.HardDrop)
+        b.apply(.HardDrop)
+        assert a.piece.kind == b.piece.kind && a.queue == b.queue
+    }
+}
+
+test "an attack in the log lands the same way in every copy" {
+    let live = Board.new(9)
+    wait(mut live, 7)
+    live.attacked(3)
+    wait(mut live, 4)
+    live.apply(.HardDrop)
+    let copy = Board.new(9)
+    copy.replay([PlayerEvent { tick: 7, what: .Attacked(3) }, PlayerEvent { tick: 11, what: .Did(.HardDrop) }], 11)?
+    assert copy == live && garbage_rows(copy) == 3
+}
+
+test "the hash notices waiting garbage, the combo, lines sent and the next bombs" {
+    let plain = Board.new(5).hash()
+    let waiting = Board.new(5)
+    waiting.waiting = 1
+    let combo = Board.new(5)
+    combo.streak = 1
+    let sent = Board.new(5)
+    sent.sent = 1
+    let bombs = Board.new(5)
+    bombs.junk += 1
+    for b in [waiting, combo, sent, bombs] { assert b.hash() != plain }
+}

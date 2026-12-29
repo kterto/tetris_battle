@@ -20,6 +20,7 @@ priv struct Host {
     poll: std.sys.Poller
     conns: Map<i32, Conn>
     lobby: Lobby
+    fixed: Option<u64>
     assets: Vec<Asset>
 }
 
@@ -29,10 +30,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Poll, std.sys.Ne
         std.sys.Stdio.eprintln("PORT must be 1 to 65535")
         return 1
     }
+    // Browser tests need to know which pieces come.
+    let fixed: Option<u64> = if std.sys.Env.var("TEST_SEED") is .Some(text) { (try std.num.parse_u64(text)).ok() } else { .None }
+    if fixed is .Some(seed) { std.sys.Stdio.eprintln("WARNING: every game uses test seed $seed") }
     // Only this machine can connect unless told otherwise.
     let open_to_all = (std.sys.Env.var("HOST") ?? "127.0.0.1") == "0.0.0.0"
     try {
-        serve(port.to_u16(), open_to_all, load_assets()?)?
+        serve(port.to_u16(), open_to_all, fixed, load_assets()?)?
         ()
     } catch {
         e => std.sys.Stdio.eprintln("stopped: $e")
@@ -51,14 +55,14 @@ priv fn load_assets() -> Vec<Asset> needs { std.sys.Fs } fails { std.sys.IoError
     ]
 }
 
-priv fn serve(port: u16, open_to_all: bool, move assets: Vec<Asset>)
+priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, move assets: Vec<Asset>)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Random } fails { std.sys.IoError }
 {
     let bits: u32 = if open_to_all { 0 } else { 0x7f000001 }
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(bits), port), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(), assets }
+    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(), fixed, assets }
     std.sys.Poll.register_fd(mut h.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     std.sys.Stdio.eprintln("http://localhost:$port")
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
@@ -88,7 +92,7 @@ priv fn Host.on_ready(mut h: Host, fd: i32, writable: bool, error: bool) needs {
     let .Some(c) = h.conns.remove(fd) else { return }
     let letters: Vec<Letter> = []
     let open = !error && (writable || c.fill(fd))
-    if open { open = c.take(fd, mut h.lobby, h.assets, mut letters) }
+    if open { open = c.take(fd, mut h.lobby, h.fixed, h.assets, mut letters) }
     h.settle(fd, move c, open, mut letters)
     // Settling a peer can add letters, so the end is checked every time.
     let i: u64 = 0
@@ -152,7 +156,7 @@ priv fn is_busy(e: std.sys.IoError) -> bool {
 }
 
 /// Handles everything whole in the inbox. False when the connection must end now.
-priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, assets: Vec<Asset>, mut letters: Vec<Letter>) -> bool needs { std.sys.Random } {
+priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, assets: Vec<Asset>, mut letters: Vec<Letter>) -> bool needs { std.sys.Random } {
     if c.stage is .Head {
         let scanned: u64 = 0
         let .Some(end) = (try http.scan_head(c.inbox, mut scanned)).ok() else { return c.inbox.len() <= 16_384 }
@@ -176,7 +180,7 @@ priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, assets: Vec<Asset>, mu
                 // Browsers always mask, and our messages always fit one frame.
                 if !frame.masked || !frame.fin { return false }
                 if frame.opcode == http.WS_OPCODE_BINARY {
-                    let .Some(fresh) = draw() else { return false }
+                    let .Some(fresh) = draw(fixed) else { return false }
                     letters.append_move(lobby.receive(fd.to_u64(), frame.payload, fresh))
                 } else if frame.opcode == http.WS_OPCODE_PING {
                     http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_PONG, frame.payload, .None)
@@ -190,7 +194,10 @@ priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, assets: Vec<Asset>, mu
     true
 }
 
-priv fn draw() -> Option<Fresh> needs { std.sys.Random } {
+/// `fixed` seeds the first player, and the next number the second.
+priv fn draw(fixed: Option<u64>) -> Option<Fresh> needs { std.sys.Random } {
     let .Some(b) = (try std.sys.Random.bytes(24)).ok() else { return .None }
-    .Some(Fresh { code: std.bytes.load_u64_le(b, 0), first: std.bytes.load_u64_le(b, 8), second: std.bytes.load_u64_le(b, 16) })
+    let first = fixed ?? std.bytes.load_u64_le(b, 8)
+    let second = if fixed is .Some(seed) { seed.wrapping_add(1) } else { std.bytes.load_u64_le(b, 16) }
+    .Some(Fresh { code: std.bytes.load_u64_le(b, 0), first, second })
 }

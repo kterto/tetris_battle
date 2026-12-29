@@ -5,10 +5,11 @@ const KEYS = {
   ArrowLeft: 1, ArrowRight: 2, Space: 3, ArrowDown: 4, ArrowUp: 5, KeyX: 5, KeyZ: 6,
   KeyC: 7, ShiftLeft: 7, ShiftRight: 7,
 };
-const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b"];
+const COLORS = ["#26292c", "#3bc9db", "#ffd43b", "#cc5de8", "#69db7c", "#ff6b6b", "#4c6ef5", "#ff922b", "#8d959c", "#8d959c"];
+const BOMB = 9, METER_LINES = 20;
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 225, VIEW = 432, BUFFER = 4096;
-const HELD = 1, NEXT = 2, CELLS = 7, GHOST = 10;
+const CODE = 12, OURS = 18, THEIRS = 228, VIEW = 438, BUFFER = 4096;
+const HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, CELLS = 10, GHOST = 10;
 
 const $ = (id) => document.getElementById(id);
 const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
@@ -67,6 +68,31 @@ function square(g, x, y, size, kind) {
     g.fillStyle = "#1b1d1f";
     g.fillRect(x + 4, y + 4, size - 8, size - 8);
   }
+  if (kind === BOMB) {
+    g.fillStyle = "#14171a";
+    g.beginPath();
+    g.arc(x + size / 2, y + size / 2, size * 0.36, 0, 2 * Math.PI);
+    g.fill();
+    g.fillStyle = "#ffe066";
+    g.beginPath();
+    g.arc(x + size / 2, y + size / 2, size * 0.17, 0, 2 * Math.PI);
+    g.fill();
+  }
+}
+
+/** One red block per waiting line, from the floor up. */
+function paintMeter(id, lines) {
+  if (!changed(id, [lines])) return;
+  const canvas = $(id);
+  const g = canvas.getContext("2d");
+  const size = canvas.height / METER_LINES;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = "#f03e3e";
+  for (let i = 1; i <= Math.min(lines, METER_LINES); i++) g.fillRect(1, canvas.height - i * size + 1, canvas.width - 2, size - 2);
+}
+
+function write(id, text) {
+  if (changed(id, [text])) $(id).textContent = text;
 }
 
 function paintBoard(id, cells) {
@@ -99,6 +125,8 @@ function paintSide(view, at, side, nextCount) {
   paintBoard(`${side}s`, view.subarray(at + CELLS, at + CELLS + 200));
   paintPieces(`${side}-hold`, view.subarray(at + HELD, at + HELD + 1));
   paintPieces(`${side}-next`, view.subarray(at + NEXT, at + NEXT + nextCount));
+  paintMeter(`${side}-meter`, view[at + WAITING]);
+  write(`${side}-sent`, view[at + SENT] + 256 * view[at + SENT + 1]);
 }
 
 function playingStatus(view) {

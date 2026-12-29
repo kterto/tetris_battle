@@ -2,13 +2,15 @@
 namespace client
 
 /// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our board, their board.
-pub const VIEW_LEN: u64 = 432
+pub const VIEW_LEN: u64 = 438
 pub const OURS: u64 = 18
-pub const THEIRS: u64 = 225
-/// Inside a board: over, held, five next pieces, 200 cells.
+pub const THEIRS: u64 = 228
+/// Inside a board: over, held, five next pieces, garbage waiting, lines sent, 200 cells.
 pub const HELD: u64 = 1
 pub const NEXT: u64 = 2
-pub const CELLS: u64 = 7
+pub const WAITING: u64 = 7
+pub const SENT: u64 = 8
+pub const CELLS: u64 = 10
 /// Added to a kind to draw it as a ghost.
 pub const GHOST: u8 = 10
 
@@ -112,6 +114,8 @@ priv fn put_board(mut out: std.bytes.Bytes, b: core.Board, ours: bool) {
     out.push_byte(if b.over { 1 } else { 0 })
     out.push_byte(b.held)
     for i in 0..core.PREVIEW { out.push_byte(if ours || i == 0 { b.queue[i] } else { 0 }) }
+    out.push_byte(std.num.min(b.waiting, 255).to_u8())
+    out.push_u16_le(std.num.min(b.sent, 65535).to_u16())
     let piece = b.piece.cells()
     let ghost = b.ghost().cells()
     for y in core.TOP..core.ROWS {

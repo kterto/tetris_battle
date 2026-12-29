@@ -18,8 +18,8 @@ priv fn played(seed: u64, upto: u32) -> protocol.Log {
     b.apply(.HardDrop)
     for _ in 0..upto { b.advance() }
     let events: Vec<core.PlayerEvent> = [
-        core.PlayerEvent { tick: 0, action: .Left },
-        core.PlayerEvent { tick: 0, action: .HardDrop },
+        core.PlayerEvent { tick: 0, what: .Did(.Left) },
+        core.PlayerEvent { tick: 0, what: .Did(.HardDrop) },
     ]
     protocol.Log { upto, hash: b.hash(), events }
 }
@@ -120,4 +120,36 @@ test "moves still on their way when the room closes are ignored" {
     let _ = pair(mut l)
     let _ = l.leave(1)
     assert send(mut l, 2, .Played(played(22, 5))).len() == 0
+}
+
+/// What an honest player of `b` reports after doing `events` now.
+priv fn report(mut b: core.Board, events: [core.PlayerEvent]) -> protocol.Log {
+    let upto = b.tick + 3
+    let ok = try { b.replay(events, upto)?; true } catch { core.BadLog {} => false }
+    protocol.Log { upto: if ok { upto } else { 0 }, hash: b.hash(), events: events.to_vec() }
+}
+
+/// A copy of the board with four rows ready to clear, put on the server too.
+priv fn loaded(mut l: Lobby, code: str, seat: u64) -> core.Board {
+    let b = core.Board.new(if seat == 0 { 11 } else { 22 })
+    for y in core.ROWS - 4..core.ROWS { for x in 0..core.COLS { if x != 5 { b.cells[(y * core.COLS + x).to_u64()] = 1 } } }
+    b.piece = core.Piece { kind: 1, turn: 1, x: 3, y: 19 }
+    if l.rooms.remove(code) is .Some(room) {
+        room.boards[seat] = b.clone()
+        l.rooms.insert(code.clone(), move room)
+    }
+    b
+}
+
+test "a four-row clear sends four lines to the other player, once" {
+    let l = Lobby.new()
+    let code = pair(mut l)
+    let b = loaded(mut l, code, 0)
+    let log = report(mut b, [core.PlayerEvent { tick: 0, what: .Did(.HardDrop) }])
+    assert send(mut l, 1, .Played(log.clone())) == [
+        Letter { to: 2, message: .PeerPlayed(log.clone()) },
+        Letter { to: 2, message: .Attacked(4) },
+    ]
+    let quiet = report(mut b, [])
+    assert send(mut l, 1, .Played(quiet.clone())) == [Letter { to: 2, message: .PeerPlayed(quiet.clone()) }]
 }

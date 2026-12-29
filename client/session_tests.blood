@@ -15,6 +15,25 @@ priv fn playing(seat: u8) -> Session {
     s
 }
 
+test "an attack waits on our board and goes into our log" {
+    let a = playing(0)
+    let b = playing(1)
+    a.run(16_667)
+    a.receive(.Attacked(3))
+    assert a.boards[0].waiting == 3 && a.boards[1].waiting == 0
+    a.press(.HardDrop)
+    assert a.boards[0].waiting == 0
+    a.run(33_334)
+    assert relay(mut a, mut b) > 0
+    assert b.boards[1] == a.boards[0] && !b.broken
+}
+
+test "an attack before the game exists is ignored" {
+    let s = Session.new()
+    s.receive(.Attacked(3))
+    assert s.phase == .Idle && s.boards.is_empty()
+}
+
 /// Hands everything `from` wants to say to `to`, as the server would. Returns how many reports.
 priv fn relay(mut from: Session, mut to: Session) -> u64 {
     let n: u64 = 0

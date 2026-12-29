@@ -42,8 +42,10 @@ pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<
         .Played(log) => {
             // The room can close while a report is on its way.
             if !l.seated.contains(from) { return [] }
-            if (try l.play(from, log)).ok() is .Some(peer) {
-                return [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
+            if (try l.play(from, log)).ok() is .Some(played) {
+                let out: Vec<Letter> = [Letter { to: played.peer, message: .PeerPlayed(log.clone()) }]
+                if played.lines > 0 { out.push(Letter { to: played.peer, message: .Attacked(played.lines) }) }
+                return out
             }
             let out = refuse(from, .BadMessage)
             out.append_move(l.leave(from))
@@ -95,16 +97,26 @@ priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Lett
     out
 }
 
-/// Replays `log` on the server's copy of the board, and returns the other player.
-priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log) -> u64 fails { core.BadLog } {
+@derive(Copy)
+priv struct Played {
+    peer: u64
+    /// Garbage this log sent to the peer.
+    lines: u16
+}
+
+/// Replays `log` on the server's copy of the board.
+priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log) -> Played fails { core.BadLog } {
     let .Some(code) = l.seated.get_cloned(from) else { fail core.BadLog {} }
     let .Some(room) = l.rooms.remove(code) else { fail core.BadLog {} }
     let seat: u64 = if room.players[0] == from { 0 } else { 1 }
+    let sent = if room.boards.len() == 2 { room.boards[seat].sent } else { 0 }
     let ok = room.boards.len() == 2 && try { check_log(mut room.boards[seat], log)?; true } catch { core.BadLog {} => false }
-    let peer = if ok { room.players[1 - seat] } else { 0 }
+    let played = if ok {
+        Played { peer: room.players[1 - seat], lines: (room.boards[seat].sent - sent).to_u16() }
+    } else { Played { peer: 0, lines: 0 } }
     l.rooms.insert(move code, move room)
     if !ok { fail core.BadLog {} }
-    peer
+    played
 }
 
 priv fn check_log(mut b: core.Board, log: protocol.Log) fails { core.BadLog } {

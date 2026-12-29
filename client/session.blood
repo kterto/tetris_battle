@@ -62,6 +62,11 @@ pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
             }
         }
         .PeerLeft => s.phase = .PeerLeft
+        .Attacked(lines) => {
+            if s.boards.is_empty() { return }
+            s.boards[0].attacked(lines)
+            s.log(.Attacked(lines))
+        }
     }
 }
 
@@ -110,7 +115,11 @@ priv fn Session.repeat_keys(mut s: Session) {
 pub fn Session.press(mut s: Session, action: core.Action) {
     if s.phase != .Playing { return }
     s.boards[0].apply(action)
-    s.pending.push(core.PlayerEvent { tick: s.boards[0].tick, action })
+    s.log(.Did(action))
+}
+
+priv fn Session.log(mut s: Session, what: core.Happening) {
+    s.pending.push(core.PlayerEvent { tick: s.boards[0].tick, what })
     if s.pending.len() == protocol.MAX_EVENTS { s.report() }
 }
 
