@@ -255,7 +255,7 @@ test "hold works once per piece" {
 test "the ghost shows where a hard drop lands" (seed: u64, mut t: std.Tape) {
     let b = Board.new(seed)
     for _ in 0..30u64 {
-        if b.over { break }
+        if b.frozen > 0 { break }
         for _ in 0..t.pick(6) { b.apply(match t.pick(3) { 0 => .Left, 1 => .Right, _ => .Clockwise }) }
         let ghost = b.ghost()
         assert ghost.y >= b.piece.y && ghost.x == b.piece.x && ghost.turn == b.piece.turn
@@ -269,14 +269,14 @@ test "the ghost shows where a hard drop lands" (seed: u64, mut t: std.Tape) {
     }
 }
 
-test "locking wholly above the visible rows ends the game" {
+test "locking wholly above the visible rows is a KO" {
     let b = with(2)
     put(mut b, 0, 20)
     put(mut b, 1, 20)
     b.piece = Piece { kind: 2, turn: 0, x: 0 - 1, y: 17 }
     b.apply(.HardDrop)
     assert b.at(0, 19) == 2
-    assert b.over
+    assert b.kos == 1 && b.frozen > 0
 }
 
 test "the hash notices what is held, turned or next" {
@@ -303,7 +303,7 @@ test "random games keep every rule" {
         for y in 32..ROWS { for x in 0..COLS { if x < 3 || x > 6 { put(mut b, x, y) } } }
         let before = count(b)
         for _ in 0..400u64 {
-            if b.over { break }
+            if b.frozen > 0 { break }
             b.apply(moves[scramble(mut r) % moves.len()])
             b.advance()
             let after = count(b)
@@ -320,7 +320,7 @@ test "random games keep every rule" {
             let squares: Set<i32> = Set.new()
             for c in b.piece.cells() {
                 squares.insert(c.1 * COLS + c.0)
-                assert b.over || (c.0 >= 0 && c.0 < COLS && c.1 >= 0 && c.1 < ROWS && b.at(c.0, c.1) == 0)
+                assert b.frozen > 0 || (c.0 >= 0 && c.0 < COLS && c.1 >= 0 && c.1 < ROWS && b.at(c.0, c.1) == 0)
             }
             assert squares.len() == 4
         }

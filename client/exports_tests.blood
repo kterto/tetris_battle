@@ -43,14 +43,17 @@ test "we see five of our next pieces and one of the friend's" {
     for i in 1..5u64 { assert v.view_of()[THEIRS + NEXT + i] == 0 }
 }
 
-test "the view carries the held piece and a finished board" {
+test "the view carries the held piece and a KO" {
     let s = fresh()
     assert view(s).view_of()[OURS + HELD] == 0 && view(s).view_of()[OURS] == 0
     s.boards[0].held = 6
-    s.boards[1].over = true
+    s.boards[1].frozen = 9
+    s.boards[1].kos = 2
     let v = view(s)
     assert v.view_of()[OURS + HELD] == 6 && v.view_of()[OURS] == 0
     assert v.view_of()[THEIRS] == 1 && v.len() == VIEW_LEN
+    // Their knock-outs are our score.
+    assert v.view_of()[OURS + KOS] == 2 && v.view_of()[THEIRS + KOS] == 0
 }
 
 test "the view carries waiting garbage and lines sent for both boards" {

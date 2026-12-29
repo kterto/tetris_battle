@@ -10,6 +10,8 @@ pub const LOCK_TICKS: u32 = 30
 /// How many times a move or turn can restart that wait.
 pub const MAX_RESTARTS: u32 = 15
 pub const PREVIEW: u64 = 5
+/// How long a knocked-out board stands still.
+pub const KO_TICKS: u32 = 60
 /// Square values above the seven kinds.
 pub const GARBAGE: u8 = 8
 pub const BOMB: u8 = 9
@@ -55,7 +57,10 @@ pub struct Board {
     pub cells: Vec<u8>
     pub piece: Piece
     pub tick: u32
-    pub over: bool
+    /// Times knocked out.
+    pub kos: u32
+    /// Ticks left of the latest KO.
+    pub frozen: u32
     /// The kind set aside, or 0.
     pub held: u8
     /// Kinds still to come, soonest first. Never fewer than `PREVIEW`.
@@ -82,9 +87,10 @@ pub struct Board {
 pub fn Board.new(seed: u64) -> Board {
     let b = Board {
         cells: Vec.filled((COLS * ROWS).to_u64(), 0)
-        piece: Piece { kind: 1, turn: 0, x: 0, y: 0 }
+        piece: SPAWN
         tick: 0
-        over: false
+        kos: 0
+        frozen: 0
         held: 0
         queue: []
         waiting: 0
@@ -124,7 +130,7 @@ priv fn Piece.square(p: Piece, at: (i32, i32)) -> (i32, i32) {
 
 /// Does what the player asked, at the current tick.
 pub fn Board.apply(mut b: Board, action: Action) {
-    if b.over { return }
+    if b.frozen > 0 { return }
     match action {
         .Left => { let _ = b.shift(0 - 1, 0) }
         .Right => { let _ = b.shift(1, 0) }
@@ -141,13 +147,17 @@ pub fn Board.apply(mut b: Board, action: Action) {
 
 /// Garbage arrives. It lands with the next piece that clears nothing.
 pub fn Board.attacked(mut b: Board, lines: u16) {
-    if !b.over { b.waiting += lines.to_u32() }
+    b.waiting += lines.to_u32()
 }
 
 /// Moves time forward by one tick.
 pub fn Board.advance(mut b: Board) {
     b.tick += 1
-    if b.over { return }
+    if b.frozen > 0 {
+        b.frozen -= 1
+        if b.frozen == 0 { b.recover() }
+        return
+    }
     if b.can_fall() {
         b.fall += 1
         if b.fall < TICKS_PER_ROW { return }
@@ -178,13 +188,13 @@ pub fn Board.hash(b: Board) -> u64 {
     let h: u64 = 0xcbf29ce484222325
     for c in b.cells { h = mix(h, c.to_u64()) }
     for v in [b.piece.kind.to_u64(), b.piece.turn.to_u64(), b.piece.x.to_u64(), b.piece.y.to_u64()] { h = mix(h, v) }
-    for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32(), b.waiting, b.sent, b.streak] { h = mix(h, v.to_u64()) }
+    for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32(), b.waiting, b.sent, b.streak, b.kos, b.frozen] { h = mix(h, v.to_u64()) }
     for kind in b.queue { h = mix(h, kind.to_u64()) }
     h = mix(mix(mix(h, b.rng), b.junk), b.held.to_u64())
-    h = mix(h, if b.hold_used { 1 } else { 0 })
-    mix(h, if b.over { 1 } else { 0 })
+    mix(h, if b.hold_used { 1 } else { 0 })
 }
 
+priv const SPAWN: Piece = Piece { kind: 1, turn: 0, x: 3, y: TOP - 1 }
 priv const I: u8 = 1
 priv const O: u8 = 2
 
@@ -287,7 +297,24 @@ priv fn Board.lock(mut b: Board) {
         b.land_garbage()
     }
     b.spawn_next()
-    if !seen { b.over = true }
+    if !seen && b.frozen == 0 { b.knock_out() }
+}
+
+priv fn Board.knock_out(mut b: Board) {
+    b.kos += 1
+    b.frozen = KO_TICKS
+    b.waiting = 0
+    b.streak = 0
+}
+
+/// Ends a KO: the garbage goes, the player's own stack stays if there is room to play, and the blocked piece returns.
+priv fn Board.recover(mut b: Board) {
+    for y in 0..ROWS { if b.at(0, y) >= GARBAGE { b.remove_row(y) } }
+    let hidden = b.cells[..(TOP * COLS).to_u64()]
+    let room = true
+    for c in hidden { if c != 0 { room = false } }
+    if !room || !fits(b, Piece { kind: b.piece.kind, ..SPAWN }) { b.cells = Vec.filled((COLS * ROWS).to_u64(), 0) }
+    b.spawn(b.piece.kind)
 }
 
 priv fn Board.attack(mut b: Board, cleared: i32) {
@@ -353,13 +380,13 @@ priv fn Board.spawn_next(mut b: Board) {
 }
 
 priv fn Board.spawn(mut b: Board, kind: u8) {
-    b.piece = Piece { kind, turn: 0, x: 3, y: TOP - 1 }
+    b.piece = Piece { kind, ..SPAWN }
     b.fall = 0
     b.landed = 0
     b.restarts = 0
     b.lowest = b.piece.y
     b.hold_used = false
-    if !fits(b, b.piece) { b.over = true }
+    if !fits(b, b.piece) { b.knock_out() }
 }
 
 /// One of each kind, shuffled.

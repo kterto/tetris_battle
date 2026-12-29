@@ -2,15 +2,16 @@
 namespace client
 
 /// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our board, their board.
-pub const VIEW_LEN: u64 = 438
+pub const VIEW_LEN: u64 = 440
 pub const OURS: u64 = 18
-pub const THEIRS: u64 = 228
-/// Inside a board: over, held, five next pieces, garbage waiting, lines sent, 200 cells.
+pub const THEIRS: u64 = 229
+/// Inside a board: in a KO, held, five next pieces, garbage waiting, lines sent, KOs scored, 200 cells.
 pub const HELD: u64 = 1
 pub const NEXT: u64 = 2
 pub const WAITING: u64 = 7
 pub const SENT: u64 = 8
-pub const CELLS: u64 = 10
+pub const KOS: u64 = 10
+pub const CELLS: u64 = 11
 /// Added to a kind to draw it as a ghost.
 pub const GHOST: u8 = 10
 
@@ -102,7 +103,7 @@ pub fn view(s: Session) -> std.bytes.Bytes {
     for seat in 0..2u64 { out.push_u32_le(if s.boards.get_view(seat) is .Some(b) { b.tick } else { 0 }) }
     for i in 0..protocol.CODE_LEN { out.push_byte(if i < s.code.len() { s.code.byte(i) } else { ' ' }) }
     for seat in 0..2u64 {
-        if s.boards.get_view(seat) is .Some(b) { put_board(mut out, b, seat == 0) } else {
+        if s.boards.get_view(seat) is .Some(b) { put_board(mut out, b, s.boards[1 - seat].kos, seat == 0) } else {
             for _ in 0..THEIRS - OURS { out.push_byte(0) }
         }
     }
@@ -110,18 +111,19 @@ pub fn view(s: Session) -> std.bytes.Bytes {
 }
 
 /// The friend's board shows less: one next piece and no ghost.
-priv fn put_board(mut out: std.bytes.Bytes, b: core.Board, ours: bool) {
-    out.push_byte(if b.over { 1 } else { 0 })
+priv fn put_board(mut out: std.bytes.Bytes, b: core.Board, scored: u32, ours: bool) {
+    out.push_byte(if b.frozen > 0 { 1 } else { 0 })
     out.push_byte(b.held)
     for i in 0..core.PREVIEW { out.push_byte(if ours || i == 0 { b.queue[i] } else { 0 }) }
     out.push_byte(std.num.min(b.waiting, 255).to_u8())
     out.push_u16_le(std.num.min(b.sent, 65535).to_u16())
+    out.push_byte(std.num.min(scored, 255).to_u8())
     let piece = b.piece.cells()
     let ghost = b.ghost().cells()
     for y in core.TOP..core.ROWS {
         for x in 0..core.COLS {
             let c = b.at(x, y)
-            if !b.over {
+            if b.frozen == 0 {
                 if ours { for g in ghost { if g.0 == x && g.1 == y { c = GHOST + b.piece.kind } } }
                 for p in piece { if p.0 == x && p.1 == y { c = b.piece.kind } }
             }

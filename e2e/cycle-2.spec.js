@@ -116,18 +116,23 @@ test("a full row disappears on both screens", async ({ visit }) => {
   await bob.screenshot({ path: test.info().outputPath("bob-cleared.png") });
 });
 
-test("two full games with every key end the same on both screens", async ({ visit }) => {
+test("two long games with every key stay the same on both screens", async ({ visit }) => {
   const { ada, bob } = await bothPlaying(visit);
   const keys = ["ArrowLeft", "ArrowUp", "ArrowDown", "Space", "c", "ArrowRight", "z", "x", "Space", "ArrowRight", "Shift", "Space"];
+  // Play until this player has been knocked out, which the friend's count shows.
   const playOut = async (page, start) => {
     for (let i = start; i < 400; i++) {
       await page.keyboard.press(keys[i % keys.length]);
-      if (i % 20 === 0 && /full/.test(await page.getByRole("status").innerText())) return;
+      if (i % 20 === 0 && (await page.locator("#their-kos").innerText()) !== "0") return;
     }
   };
   await Promise.all([playOut(ada, 0), playOut(bob, 5)]);
-  for (const page of [ada, bob]) await expect(page.getByRole("status")).toHaveText("Both boards are full.");
-  expect(await image(bob, "#theirs")).toBe(await image(ada, "#ours"));
-  expect(await image(ada, "#theirs")).toBe(await image(bob, "#ours"));
-  for (const page of [ada, bob]) await expect(body(page)).toHaveAttribute("data-broken", "0");
+  const withoutGhost = async (page, id) => (await grid(page, id)).map((c) => (c === GHOST ? EMPTY : c)).join(" ");
+  for (const [me, friend] of [[ada, bob], [bob, ada]]) {
+    await expect(me.locator("#their-kos")).not.toHaveText("0");
+    await expect.poll(async () => (await withoutGhost(friend, "#theirs")) === (await withoutGhost(me, "#ours")), { intervals: [50] }).toBe(true);
+    await expect(friend.locator("#our-kos")).toHaveText(await me.locator("#their-kos").innerText());
+    await expect(body(me)).toHaveAttribute("data-broken", "0");
+    await expect(body(me)).toHaveAttribute("data-phase", "playing");
+  }
 });

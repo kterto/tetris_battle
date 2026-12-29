@@ -78,17 +78,6 @@ test "a piece left alone falls to the floor and locks" {
     assert filled(b) == 4
 }
 
-test "the game is over when a new piece has no room" {
-    let b = Board.new(3)
-    for _ in 0..60u64 { b.apply(.HardDrop) }
-    assert b.over
-    let before = b.hash()
-    b.apply(.HardDrop)
-    b.advance()
-    assert b.tick == 1
-    assert b.over && filled(b) <= 100 && before != 0
-}
-
 test "seeds give different games" {
     let kinds: Set<u8> = Set.new()
     for s in 0..40u64 { kinds.insert(Board.new(s).piece.kind) }
