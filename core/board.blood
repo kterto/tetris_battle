@@ -281,7 +281,7 @@ priv fn Board.lock(mut b: Board) {
         b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind
         if c.1 >= TOP { seen = true }
     }
-    let cleared = b.clear_rows()
+    let cleared = b.set_off_bombs() + b.clear_rows()
     if cleared > 0 { b.attack(cleared) } else {
         b.streak = 0
         b.land_garbage()
@@ -291,8 +291,10 @@ priv fn Board.lock(mut b: Board) {
 }
 
 priv fn Board.attack(mut b: Board, cleared: i32) {
-    let run = b.streak.to_u64()
-    b.sent += ATTACK[std.num.min(cleared, 4).to_u64()] + COMBO[std.num.min(run, COMBO.len() - 1)]
+    let lines = ATTACK[std.num.min(cleared, 4).to_u64()] + COMBO[std.num.min(b.streak.to_u64(), COMBO.len() - 1)]
+    let cancelled = std.num.min(lines, b.waiting)
+    b.waiting -= cancelled
+    b.sent += lines - cancelled
     b.streak += 1
 }
 
@@ -308,19 +310,39 @@ priv fn Board.land_garbage(mut b: Board) {
     }
 }
 
+/// Removes the row under the piece just placed while that row's bomb is touching it. Returns how many.
+priv fn Board.set_off_bombs(mut b: Board) -> i32 {
+    let gone: i32 = 0
+    while true {
+        let row: i32 = 0
+        for c in b.piece.cells() {
+            let below = c.1 + gone + 1
+            if below < ROWS && b.at(c.0, below) == BOMB { row = below }
+        }
+        if row == 0 { break }
+        b.remove_row(row)
+        gone += 1
+    }
+    gone
+}
+
 /// Removes full rows and returns how many. Garbage has no gaps, but only a bomb removes it.
 priv fn Board.clear_rows(mut b: Board) -> i32 {
-    let to = ROWS - 1
-    for up in 0..ROWS {
-        let from = ROWS - 1 - up
+    let gone: i32 = 0
+    for y in 0..ROWS {
         let full = true
-        for x in 0..COLS { if b.at(x, from) == 0 || b.at(x, from) >= GARBAGE { full = false } }
-        if full { continue }
-        for x in 0..COLS { b.cells[(to * COLS + x).to_u64()] = b.at(x, from) }
-        to -= 1
+        for x in 0..COLS { if b.at(x, y) == 0 || b.at(x, y) >= GARBAGE { full = false } }
+        if full {
+            b.remove_row(y)
+            gone += 1
+        }
     }
-    for i in 0..((to + 1) * COLS).to_u64() { b.cells[i] = 0 }
-    to + 1
+    gone
+}
+
+priv fn Board.remove_row(mut b: Board, row: i32) {
+    for up in 0..row { for x in 0..COLS { b.cells[((row - up) * COLS + x).to_u64()] = b.at(x, row - up - 1) } }
+    for x in 0..COLS { b.cells[x.to_u64()] = 0 }
 }
 
 priv fn Board.spawn_next(mut b: Board) {

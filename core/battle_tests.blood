@@ -138,3 +138,88 @@ test "the hash notices waiting garbage, the combo, lines sent and the next bombs
     bombs.junk += 1
     for b in [waiting, combo, sent, bombs] { assert b.hash() != plain }
 }
+
+/// Garbage rows on an empty board, from the floor up, with bombs in these columns.
+priv fn bury(mut b: Board, bombs: [i32]) {
+    b.cells = Vec.filled(400, 0)
+    let y = ROWS - 1
+    for bomb in bombs {
+        for x in 0..COLS { b.cells[(y * COLS + x).to_u64()] = if x == bomb { BOMB } else { GARBAGE } }
+        y -= 1
+    }
+}
+
+priv fn drop(mut b: Board, kind: u8, turn: u8, x: i32) {
+    b.piece = Piece { kind, turn, x, y: 17 }
+    b.apply(.HardDrop)
+}
+
+test "a piece landing on a bomb removes that row and drops down with the stack" {
+    let b = Board.new(1)
+    bury(mut b, [7, 4])
+    put(mut b, 0, 37)
+    drop(mut b, 2, 0, 3)
+    assert garbage_rows(b) == 1 && bomb_in(b, 39) == 7
+    assert b.at(4, 38) == 2 && b.at(5, 37) == 2 && b.at(0, 38) == 1
+    assert count(b) == 15 && b.sent == 0
+}
+
+test "a piece beside the bomb leaves the row alone" {
+    let b = Board.new(1)
+    bury(mut b, [7])
+    drop(mut b, 2, 0, 3)
+    assert garbage_rows(b) == 1 && count(b) == 14
+}
+
+test "bombs go off one after another while the piece lands on them" {
+    let b = Board.new(1)
+    bury(mut b, [5, 0, 4, 5, 4])
+    drop(mut b, 2, 0, 3)
+    assert garbage_rows(b) == 2 && bomb_in(b, 38) == 0 && bomb_in(b, 39) == 5
+    assert b.sent == 2
+}
+
+test "five bombs at once count as four lines" {
+    let b = Board.new(1)
+    bury(mut b, [5, 5, 5, 5, 5])
+    drop(mut b, 1, 1, 3)
+    assert garbage_rows(b) == 0 && count(b) == 4 && b.sent == 4
+}
+
+test "bomb rows and full rows cleared by one piece are added together" {
+    let b = Board.new(1)
+    bury(mut b, [5])
+    for y in 37..39i32 { for x in 0..COLS { if x != 5 { put(mut b, x, y) } } }
+    drop(mut b, 1, 1, 3)
+    assert count(b) == 2 && b.sent == 2
+}
+
+test "a bomb clear carries a combo on, in the middle and at the start" {
+    let b = Board.new(1)
+    clear_with_one_piece(mut b, 1)
+    bury(mut b, [4])
+    drop(mut b, 2, 0, 3)
+    assert b.sent == 1
+    clear_with_one_piece(mut b, 1)
+    assert b.sent == 2
+    clear_with_one_piece(mut b, 1)
+    assert b.sent == 4
+    let c = Board.new(1)
+    bury(mut c, [4])
+    drop(mut c, 2, 0, 3)
+    clear_with_one_piece(mut c, 1)
+    assert c.sent == 1
+}
+
+test "an attack cancels waiting garbage before it sends any" {
+    let b = Board.new(1)
+    b.attacked(6)
+    clear_with_one_piece(mut b, 4)
+    assert b.waiting == 2 && b.sent == 0
+    drop_square(mut b)
+    assert garbage_rows(b) == 2
+    let c = Board.new(1)
+    c.attacked(3)
+    clear_with_one_piece(mut c, 4)
+    assert c.waiting == 0 && c.sent == 1
+}
