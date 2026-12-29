@@ -113,7 +113,7 @@ test "the view carries the game, the games won and the result" {
 }
 
 test "every way to end a game has its own code" {
-    for (winner, kos, code) in [(Option.Some(1u8), 3u32, 1u8), (.Some(1), 2, 2), (.Some(1), 0, 3), (.None, 0, 0)] {
+    for (winner, kos, code) in [(Option.Some(1u8), 5u32, 1u8), (.Some(1), 4, 2), (.Some(1), 0, 3), (.None, 0, 0)] {
         let s = fresh()
         s.receive(.GameOver { winner, scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos, sent: 0 }] })
         assert view(s).view_of()[MATCH + RESULT] == (if winner.is_some() { 2 } else { 3 })
@@ -123,7 +123,7 @@ test "every way to end a game has its own code" {
 
 test "the view tells who wants another game" {
     let s = fresh()
-    s.receive(.GameOver { winner: .Some(0), scores: [core.Score { kos: 3, sent: 0 }, core.Score { kos: 0, sent: 0 }] })
+    s.receive(.GameOver { winner: .Some(0), scores: [core.Score { kos: 5, sent: 0 }, core.Score { kos: 0, sent: 0 }] })
     assert view(s).view_of()[MATCH + REMATCH] == 0
     s.receive(.RematchAsked)
     assert view(s).view_of()[MATCH + REMATCH] == 2

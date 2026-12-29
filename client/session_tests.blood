@@ -213,7 +213,7 @@ test "losing the keyboard lets go of every key" {
 
 priv fn deal(game: u8) -> protocol.Deal { protocol.Deal { game, first: 33, second: 44 } }
 
-priv const FINAL: [core.Score; 2] = [core.Score { kos: 3, sent: 9 }, core.Score { kos: 1, sent: 2 }]
+priv const FINAL: [core.Score; 2] = [core.Score { kos: 5, sent: 9 }, core.Score { kos: 1, sent: 2 }]
 
 test "the game stops at the limit, while empty reports go on" {
     let s = Session.new()

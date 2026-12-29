@@ -3,7 +3,7 @@ namespace core
 
 /// Two minutes.
 pub const GAME_TICKS: u32 = 7200
-pub const KOS_TO_WIN: u32 = 3
+pub const KOS_TO_WIN: u32 = 5
 
 @derive(Copy, Eq, Show)
 pub struct Score {

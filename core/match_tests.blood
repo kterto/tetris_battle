@@ -7,10 +7,10 @@ priv fn at(tick: u32, kos: u32) -> Board {
     b
 }
 
-test "a game ends at the third KO, or when both boards reach the limit" {
-    assert !game_over(at(100, 2), at(200, 2), 7200)
-    assert game_over(at(100, 3), at(200, 0), 7200)
-    assert game_over(at(100, 0), at(200, 3), 7200)
+test "a game ends at the fifth KO, or when both boards reach the limit" {
+    assert !game_over(at(100, 4), at(200, 4), 7200)
+    assert game_over(at(100, 5), at(200, 0), 7200)
+    assert game_over(at(100, 0), at(200, 5), 7200)
     assert !game_over(at(7200, 0), at(7199, 0), 7200)
     assert !game_over(at(7199, 0), at(7200, 0), 7200)
     assert game_over(at(7200, 0), at(7200, 0), 7200)

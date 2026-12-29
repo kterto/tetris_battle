@@ -32,7 +32,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 ## Agreed with the user
 
 - Online play through a shared link.
-- A game lasts 2 minutes, or until a player scores 3 KOs. At time up, most KOs wins, then most lines sent. There are no rounds. A match only counts how many games each player won. The user corrected this after trying Cycle 4; the first agreement was best of 3 rounds with 5 KOs.
+- A game lasts 2 minutes, or until a player scores 5 KOs. At time up, most KOs wins, then most lines sent. There are no rounds. A match only counts how many games each player won. The user corrected this after trying Cycle 4; the first agreement was best of 3 rounds.
 - Desktop keyboard only.
 - No items in v1. See "Later".
 - Built in Blood, the user's choice.
@@ -54,7 +54,7 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | KO pause | The knocked-out board freezes for 1 second under a KO sign, then its garbage goes and it plays on. The other board never stops. In V2 the sign shows at 1:37 and play is back at 1:36 | pause V, exact length A |
 | Attack from bombs | Bomb rows and full rows cleared by one piece are added together, then read from the attack table. Five or more count as four | A |
 | Lines sent | Counts only garbage that gets past cancelling | A |
-| 3 KOs end the game | At once, also before the 2 minutes are over. V2 stops at 5 KOs instead; the user chose 3 | U |
+| 5 KOs end the game | At once, also before the 2 minutes are over. V2 ends on KO 5 with 0:35 left, and says "you scored 5 KOs" | V, U |
 | Exact tie | The game ends and counts for nobody | A |
 | Clock | Each player gets exactly 2 minutes of play on their own board. A player who finishes first waits for the other | A |
 | Between games | The result stays until both players press "Play again" | A |
@@ -248,7 +248,7 @@ Story: we play a game, see who won, play again, and see how many games each of u
 ### Design
 
 - **The clock is the board's own tick.** A game is 7,200 ticks. Both boards must reach exactly that tick before time up is decided, so network delay never costs anyone playing time. A log past the limit is refused. A client that has finished keeps sending empty reports, so a silent friend is still noticed.
-- **The server decides.** After every accepted report: 3 KOs end the game at once; otherwise, when both boards are at the limit, most KOs wins, then most lines sent, else it is a tie. It tells both players with one `GameOver` message holding the winner and the final scores. Both screens show the scores from that message, not their own.
+- **The server decides.** After every accepted report: 5 KOs end the game at once; otherwise, when both boards are at the limit, most KOs wins, then most lines sent, else it is a tie. It tells both players with one `GameOver` message holding the winner and the final scores. Both screens show the scores from that message, not their own.
 - **Room states:** `waiting -> playing -> over`, and `over -> playing` when both ask for another game. The server needs no timer.
 - **Reports carry a game number.** Reports from an earlier game can still be on their way, and are ignored.
 - **Each client counts the games won** from the `GameOver` messages, which are the same for both. Cycle 8 has to hand the count to a player who comes back.
@@ -258,7 +258,7 @@ Story: we play a game, see who won, play again, and see how many games each of u
 
 1. A game ends
    - [x] Protocol: game length, game number and result; bad ones are rejected
-   - [x] Server: 2-minute clock, 3-KO finish, time-up decision; stale reports ignored, reports past the limit refused
+   - [x] Server: 2-minute clock, 5-KO finish, time-up decision; stale reports ignored, reports past the limit refused
    - [x] Client: clock, GO, and win, lose and tie screens
 2. The match goes on
    - [x] Server: another game starts when both ask, as often as they like, and not before
@@ -268,7 +268,7 @@ Story: we play a game, see who won, play again, and see how many games each of u
 
 - [ ] All shared proof items except the user check
 - [ ] The user plays it and agrees
-- [ ] Two-browser games end by 3 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
+- [ ] Two-browser games end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
 - [ ] A tie counts for nobody, and games won add up over several games, in two browsers
 - [ ] Both screens always show the same result
 - [ ] Thousands of random games on the server always finish, with a winner the rules agree with
@@ -364,4 +364,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user played Cycle 3 and is happy with how it plays. They asked for sound, a favicon, and a more polished look with animations; added to Cycle 8. Next: the merge, and the order of the next cycles.
 - 2026-12-29: Cycle 3 merged. The user chose Cycle 4 next, then the look and sound, so that became Cycle 5; the internet is now Cycle 6, skill moves 7 and bad connections 8. Entries above use the old numbers. Designed Cycle 4.
 - 2026-12-29: Built and proved Cycle 4 on `cycle-4`; see `docs/evidence/cycle-4/README.md`. Next: the user plays it, then the merge.
-- 2026-12-29: The user tried Cycle 4 and corrected the rules: 3 KOs or 2 minutes end a game, there are no rounds, and a match counts games won. Changed on `cycle-4`, with the proof repeated. Next: the user plays it again, then the merge.
+- 2026-12-29: The user tried Cycle 4 and corrected the rules: there are no rounds; 5 KOs or 2 minutes end a game, and a match counts games won. They first asked for 3 KOs, then agreed on the 5 seen in V2. Changed on `cycle-4`, with the proof repeated. Next: the user plays it again, then the merge.

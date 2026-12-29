@@ -54,10 +54,10 @@ priv fn lose(mut t: Table, seat: u64) -> Vec<Letter> {
     []
 }
 
-test "the third KO ends the game and tells both players the same" {
+test "the fifth KO ends the game and tells both players the same" {
     let t = seat_two(7_200)
     let got = lose(mut t, 0)
-    let over: protocol.FromServer = .GameOver { winner: .Some(1), scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos: 3, sent: 0 }] }
+    let over: protocol.FromServer = .GameOver { winner: .Some(1), scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos: 5, sent: 0 }] }
     assert got[1..] == [Letter { to: 1, message: over.clone() }, Letter { to: 2, message: over.clone() }]
 }
 
@@ -193,7 +193,7 @@ test "random games always finish, with the winner the scores name" {
                 assert winner == core.winner(scores)
                 assert scores[0].sent >= before[0].sent && scores[1].sent >= before[1].sent
                 if winner.is_none() { ties += 1 }
-                if scores[0].kos == 3 || scores[1].kos == 3 { by_kos += 1 } else { by_time += 1 }
+                if scores[0].kos == 5 || scores[1].kos == 5 { by_kos += 1 } else { by_time += 1 }
                 done = true
                 break
             }

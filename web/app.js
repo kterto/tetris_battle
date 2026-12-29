@@ -159,7 +159,7 @@ function bannerText(phase, view, match, ourTick) {
   if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
   if (phase !== "gameover") return;
   const lines = (at) => view[at + SENT] + 256 * view[at + SENT + 1];
-  const reason = ["Same KOs and same lines. Nobody scores.", "3 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
+  const reason = ["Same KOs and same lines. Nobody scores.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
   const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${lines(OURS)} to ${lines(THEIRS)}`;
   const headline = ["", "You win!", "You lose", "It's a tie"][match[RESULT]];
   const rematch = ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]];

@@ -7,7 +7,7 @@ pub const OURS: u64 = 18
 pub const THEIRS: u64 = 229
 pub const MATCH: u64 = 440
 /// Inside the match: game number, seconds on the clock, games we won, games the friend won, result (1 won, 2 lost, 3 tied),
-/// reason (1 three KOs, 2 more KOs, 3 more lines), who wants another game (1 us, 2 the friend, 3 both).
+/// reason (1 five KOs, 2 more KOs, 3 more lines), who wants another game (1 us, 2 the friend, 3 both).
 pub const GAME: u64 = 0
 pub const CLOCK: u64 = 1
 pub const WINS: u64 = 3

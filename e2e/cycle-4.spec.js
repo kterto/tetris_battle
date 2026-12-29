@@ -33,7 +33,7 @@ async function giveUp(page) {
 test.describe("with two-minute games", () => {
   test.use({ baseURL: "http://127.0.0.1:8123" });
 
-  test("3 KOs end a game before time, and the match counts games won", async ({ visit }) => {
+  test("5 KOs end a game before time, and the match counts games won", async ({ visit }) => {
     test.setTimeout(90_000);
     const { ada, bob } = await bothPlaying(visit);
     await expect(headline(ada)).toHaveText("GO!");
@@ -44,7 +44,7 @@ test.describe("with two-minute games", () => {
     await Promise.all([phase(ada, "gameover"), phase(bob, "gameover")]);
     await expect(headline(ada)).toHaveText("You win!");
     await expect(headline(bob)).toHaveText("You lose");
-    await expect(ada.locator("#detail")).toContainText("3 KOs!\nKOs 3 to 0");
+    await expect(ada.locator("#detail")).toContainText("5 KOs!\nKOs 5 to 0");
     expect(await seconds(ada)).toBeGreaterThan(60);
     await sameResult(ada, bob);
     await Promise.all([tally(ada, 1, 0), tally(bob, 0, 1)]);
