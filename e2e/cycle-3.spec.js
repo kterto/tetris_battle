@@ -1,9 +1,7 @@
-import { test, expect, body, bothPlaying, grid, play, ADA_FOUR, BOB_FOUR } from "./game.js";
+import { test, expect, body, bothPlaying, grid, play, ADA_FOUR, BOB_FOUR, EMPTY, GHOST, GARBAGE, BOMB } from "./game.js";
 
 // This server deals the same pieces in every game (TEST_SEED in playwright.config.js), so moves can be scripted.
 test.use({ baseURL: "http://127.0.0.1:8124" });
-
-const GARBAGE = "141,149,156", BOMB = "255,224,102";
 
 const garbageRows = async (page, id) => {
   const cells = await grid(page, id);
@@ -11,7 +9,7 @@ const garbageRows = async (page, id) => {
     .filter((row) => row.filter((c) => c === BOMB).length === 1 && row.filter((c) => c === GARBAGE).length === 9).length;
 };
 /** Is block number `line` of our own garbage meter lit? */
-const meterLit = (page, line = 1) => page.locator("#our-meter").evaluate((c, n) => c.getContext("2d").getImageData(8, 600 - n * 30 + 15, 1, 1).data[3] > 0, line);
+const meterLit = (page, line = 1) => page.locator("#our-meter").evaluate((c, n) => c.getContext("2d").getImageData(c.width / 2, c.height - (n - 0.5) * (c.height / 20), 1, 1).data[3] > 0, line);
 const inStep = async (page) => { await expect(body(page)).toHaveAttribute("data-broken", "0"); await expect(body(page)).toHaveAttribute("data-phase", "playing"); };
 
 test("a four-line clear puts exactly 4 bomb rows on the friend's board", async ({ visit }) => {
@@ -86,7 +84,7 @@ test("a KO shows on both screens, counts once, and the friend plays on", async (
   await expect(bob.getByRole("status")).toHaveText("");
   await expect(ada.getByRole("status")).toHaveText("");
   expect(await garbageRows(bob, "#ours")).toBe(0);
-  const settled = async (page, id) => (await grid(page, id)).slice(100).filter((c) => c !== "38,41,44" && c !== "27,29,31").length;
+  const settled = async (page, id) => (await grid(page, id)).slice(100).filter((c) => c !== EMPTY && c !== GHOST).length;
   const before = await settled(bob, "#ours");
   await play(bob, "0:0");
   await expect.poll(() => settled(bob, "#ours")).toBeGreaterThan(before);

@@ -6,12 +6,13 @@ export const test = base.extend({
   /**
    * Opens a separate browser session whose messages take HOP_MS longer each way.
    * `tamper.toPage` and `tamper.toServer` may change a message, or drop it by returning null.
+   * `prepare(page)` runs before the page loads.
    * `page.stall(ms)` holds everything back for a while, in order, like a bad connection.
    */
   visit: async ({ browser, baseURL }, use, info) => {
     const problems = [];
     const contexts = [];
-    await use(async (path = "/", tamper = {}) => {
+    await use(async (path = "/", tamper = {}, prepare = () => {}) => {
       const context = await browser.newContext({ ...info.project.use, baseURL });
       contexts.push(context);
       const page = await context.newPage();
@@ -32,6 +33,7 @@ export const test = base.extend({
         client.onMessage(pass(server, tamper.toServer));
         server.onMessage(pass(client, tamper.toPage));
       });
+      await prepare(page);
       page.stall = (ms) => { stalledUntil = Date.now() + ms; };
       await page.goto(path);
       return page;
@@ -44,27 +46,34 @@ export const test = base.extend({
 export const body = (page) => page.locator("body");
 export const image = (page, id) => page.locator(id).evaluate((c) => c.toDataURL());
 
-export async function startGame(visit, tamper) {
-  const ada = await visit();
+export async function startGame(visit, tamper, prepare) {
+  const ada = await visit("/", {}, prepare);
   await ada.getByRole("button", { name: "Create a room" }).click();
   await expect(ada.getByLabel("Room link")).toHaveValue(/#[A-Z2-9]{6}$/);
   const link = await ada.getByLabel("Room link").inputValue();
-  const bob = await visit(link, tamper);
+  const bob = await visit(link, tamper, prepare);
   return { ada, bob, link };
 }
 
 export const playing = (page) => expect(body(page)).toHaveAttribute("data-phase", "playing", { timeout: 6000 });
 
-export async function bothPlaying(visit, tamper) {
-  const { ada, bob } = await startGame(visit, tamper);
+export async function bothPlaying(visit, tamper, prepare) {
+  const { ada, bob } = await startGame(visit, tamper, prepare);
   await Promise.all([playing(ada), playing(bob)]);
   return { ada, bob };
 }
 
+/** Colours of the Slate theme, which every new player sees. */
+export const EMPTY = "31,37,44", GHOST = "45,53,63", GARBAGE = "107,118,130", BOMB = "184,58,56", SQUARE = "224,184,76";
+
 /** The colour in the middle of each of the 200 squares, read from the screen. */
 export const grid = (page, id) => page.locator(id).evaluate((canvas) => {
-  const g = canvas.getContext("2d");
-  return Array.from({ length: 200 }, (_, i) => [...g.getImageData((i % 10) * 30 + 15, Math.floor(i / 10) * 30 + 15, 1, 1).data.slice(0, 3)].join());
+  const size = canvas.width / 10;
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  return Array.from({ length: 200 }, (_, i) => {
+    const p = ((Math.floor(i / 10) + 0.5) * size * canvas.width + ((i % 10) + 0.5) * size) * 4;
+    return data.slice(p, p + 3).join();
+  });
 });
 
 /** Plays "turns:left column of the piece's box" for each piece. A leading "h" holds first. */
