@@ -115,7 +115,7 @@ test "a tie keeps the round number, and every reason has its own code" {
         let scores = [core.Score { kos: 0, sent: 0 }, core.Score { kos, sent: 0 }]
         s.receive(.RoundOver { winner, scores, next: .Some(protocol.Deal { round: 2, first: 3, second: 4 }) })
         assert view(s).view_of()[MATCH + RESULT] == (if winner.is_some() { 2 } else { 3 })
-        assert view(s).view_of()[MATCH + REASON] == code
+        assert view(s).view_of()[MATCH + REASON] == code && view(s).view_of()[MATCH + ROUND] == 1
         s.run(4_000_000)
         assert view(s).view_of()[MATCH + ROUND] == round
     }
