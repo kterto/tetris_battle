@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 3 (`make run`, then http://localhost:8080 in two windows) and the pull request from `cycle-3` is merged. Then start branch `cycle-4` from `main`.
+**Next action:** merge the pull request from `cycle-3`. The user decides whether the look and sound (Cycle 8) come before Cycle 4. Then start the next branch from `main`.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
@@ -12,7 +12,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 |---|---|---|
 | 1 | Open a link, join a friend, see both boards move | done |
 | 2 | Play the full falling-block game side by side | done |
-| 3 | Attack the friend and score KOs | built and proven, waiting for the user |
+| 3 | Attack the friend and score KOs | done |
 | 4 | Win a best-of-3 match and rematch | not started |
 | 5 | Play a friend over the internet | not started |
 | 6 | Use T-spins and back-to-backs | not started |
@@ -229,7 +229,7 @@ Each slice ends green and committed. The game stays playable after every one.
 ### Proof
 
 - [x] All shared proof items except the user check
-- [ ] The user plays it and agrees
+- [x] The user plays it and agrees
 - [x] A scripted four-line clear puts exactly 4 bomb rows on the friend's board
 - [x] A scripted combo that includes a bomb clear sends exactly the garbage the table says
 - [x] A scripted KO shows on both screens, the counter rises by 1, and the friend continues
@@ -301,6 +301,8 @@ Story: it feels like an arcade battle.
 
 - [ ] Agree the look with the user from 2 or 3 sketches before building. Keep the reference's layout; use an original name, logo and art
 - [ ] Clear, attack, KO and countdown effects; sounds with a mute button
+- [ ] A more polished, beautiful page, with animations, as the user asked after Cycle 3
+- [ ] A favicon
 - [ ] Settings: change keys, repeat delay and repeat rate, saved in the browser
 - [ ] Reduced-motion support, and pieces that can be told apart without color
 
@@ -337,3 +339,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user confirmed Cycle 1. Built and proved Cycle 2; see `docs/evidence/cycle-2/README.md`. A full board simply stops for now; KOs come in Cycle 3. Next: the user plays it.
 - 2026-12-29: The user confirmed Cycle 2, and it was pushed to GitHub. Planned Cycle 3 in detail. The stills of V1 and V2 showed that bombs in one attack sit in different columns, and that a KO stops the board for about a second. Next: approval, then slice 1.
 - 2026-12-29: The user approved the Cycle 3 plan, and asked for one branch and one pull request per cycle. Built and proved Cycle 3 on `cycle-3`; see `docs/evidence/cycle-3/README.md`. Next: the user plays it, then the merge.
+- 2026-12-29: The user played Cycle 3 and is happy with how it plays. They asked for sound, a favicon, and a more polished look with animations; added to Cycle 8. Next: the merge, and the order of the next cycles.
