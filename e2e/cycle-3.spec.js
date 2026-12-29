@@ -6,7 +6,7 @@ test.use({ baseURL: "http://127.0.0.1:8124" });
 const GARBAGE = "141,149,156", BOMB = "255,224,102";
 
 /** Plays "turns:left column of the piece's box" for each piece. A leading "h" holds first. */
-const play = (page, script) => page.evaluate((moves) => {
+const play = (page, script) => page.evaluate(async (moves) => {
   const press = (code) => { for (const t of ["keydown", "keyup"]) dispatchEvent(new KeyboardEvent(t, { code })); };
   for (const move of moves) {
     const [, hold, turns, column] = move.match(/^(h?)(\d):(-?\d)$/);
@@ -16,6 +16,8 @@ const play = (page, script) => page.evaluate((moves) => {
     for (let i = 0; i < Math.abs(by); i++) press(by < 0 ? "ArrowLeft" : "ArrowRight");
     press("Space");
   }
+  // Return once the screen shows the result.
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 }, script.split(" "));
 
 /** Fills the left nine columns four high, then drops a long piece down the last one. */
@@ -43,7 +45,8 @@ test("a four-line clear puts exactly 4 bomb rows on the friend's board", async (
   await play(bob, "0:3");
   await expect.poll(() => garbageRows(bob, "#ours")).toBe(4);
   await expect.poll(() => garbageRows(ada, "#theirs")).toBe(4);
-  await play(bob, "0:0");
+  // A piece beside the bombs changes nothing.
+  await play(bob, "0:5");
   expect(await garbageRows(bob, "#ours")).toBe(4);
   await ada.screenshot({ path: test.info().outputPath("ada-attacked.png") });
   await bob.screenshot({ path: test.info().outputPath("bob-buried.png") });
