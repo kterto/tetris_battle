@@ -1,0 +1,6 @@
+/// Messages between the browser and the server, and the checks on what arrives.
+Package {
+    name: "protocol"
+    caps: []
+    deps: [Dep { name: "core", caps: [] }]
+}

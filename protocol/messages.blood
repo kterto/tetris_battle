@@ -1,0 +1,159 @@
+namespace protocol
+
+pub const CODE_LEN: u64 = 6
+pub const MAX_EVENTS: u64 = 255
+
+@derive(Copy, Eq, Show)
+pub struct Malformed {}
+
+/// A stretch of one player's game: what they did up to tick `upto`, and their board's hash there.
+@derive(Eq, Show)
+pub struct Log {
+    pub upto: u32
+    pub hash: u64
+    pub events: Vec<core.PlayerEvent>
+}
+
+@derive(Eq, Show)
+pub enum FromClient {
+    Create
+    Join(str)
+    Played(Log)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { UnknownRoom, RoomFull, BadMessage }
+
+@derive(Eq, Show)
+pub enum FromServer {
+    Seated { seat: u8, code: str }
+    Refused(Refusal)
+    /// Both players are here. One seed per seat.
+    Start { first: u64, second: u64 }
+    PeerPlayed(Log)
+    PeerLeft
+}
+
+pub fn FromClient.encode(m: FromClient) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    match m {
+        .Create => out.push_byte(1)
+        .Join(code) => {
+            out.push_byte(2)
+            out.push_str(code)
+        }
+        .Played(log) => {
+            out.push_byte(3)
+            put_log(mut out, log)
+        }
+    }
+    out
+}
+
+pub fn FromClient.decode(b: [u8]) -> FromClient fails { Malformed } {
+    let r = Reader { at: 0 }
+    let m: FromClient = match r.byte(b)? {
+        1 => .Create
+        2 => .Join(r.code(b)?)
+        3 => .Played(r.log(b)?)
+        _ => fail Malformed {}
+    }
+    r.end(b)?
+    m
+}
+
+pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    match m {
+        .Seated { seat, code } => {
+            out.push_byte(1)
+            out.push_byte(seat)
+            out.push_str(code)
+        }
+        .Refused(why) => {
+            out.push_byte(2)
+            out.push_byte(match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3 })
+        }
+        .Start { first, second } => {
+            out.push_byte(3)
+            out.push_u64_le(first)
+            out.push_u64_le(second)
+        }
+        .PeerPlayed(log) => {
+            out.push_byte(4)
+            put_log(mut out, log)
+        }
+        .PeerLeft => out.push_byte(5)
+    }
+    out
+}
+
+pub fn FromServer.decode(b: [u8]) -> FromServer fails { Malformed } {
+    let r = Reader { at: 0 }
+    let m: FromServer = match r.byte(b)? {
+        1 => {
+            let seat = r.byte(b)?
+            if seat > 1 { fail Malformed {} }
+            .Seated { seat, code: r.code(b)? }
+        }
+        2 => .Refused(match r.byte(b)? { 1 => .UnknownRoom, 2 => .RoomFull, 3 => .BadMessage, _ => fail Malformed {} })
+        3 => {
+            let first = r.u64(b)?
+            .Start { first, second: r.u64(b)? }
+        }
+        4 => .PeerPlayed(r.log(b)?)
+        5 => .PeerLeft
+        _ => fail Malformed {}
+    }
+    r.end(b)?
+    m
+}
+
+priv fn put_log(mut out: std.bytes.Bytes, log: Log) requires log.events.len() <= MAX_EVENTS {
+    out.push_u32_le(log.upto)
+    out.push_u64_le(log.hash)
+    out.push_byte(log.events.len().to_u8())
+    for e in log.events {
+        out.push_u32_le(e.tick)
+        out.push_byte(match e.action { .Left => 1, .Right => 2, .HardDrop => 3 })
+    }
+}
+
+@derive(Copy)
+priv struct Reader { at: u64 }
+
+priv fn Reader.take(mut r: Reader, b: [u8], n: u64) -> u64 fails { Malformed } {
+    let start = r.at
+    if n > b.len() - start { fail Malformed {} }
+    r.at += n
+    start
+}
+
+priv fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { Malformed } { b[r.take(b, 1)?] }
+priv fn Reader.u32(mut r: Reader, b: [u8]) -> u32 fails { Malformed } { std.bytes.load_u32_le(b, r.take(b, 4)?) }
+priv fn Reader.u64(mut r: Reader, b: [u8]) -> u64 fails { Malformed } { std.bytes.load_u64_le(b, r.take(b, 8)?) }
+
+priv fn Reader.code(mut r: Reader, b: [u8]) -> str fails { Malformed } {
+    let start = r.take(b, CODE_LEN)?
+    let code = b[start..start + CODE_LEN]
+    for c in code {
+        if !((c >= 'A' && c <= 'Z') || (c >= '2' && c <= '9')) { fail Malformed {} }
+    }
+    std.bytes.to_str(code) ?? fail Malformed {}
+}
+
+priv fn Reader.log(mut r: Reader, b: [u8]) -> Log fails { Malformed } {
+    let upto = r.u32(b)?
+    let hash = r.u64(b)?
+    let events: Vec<core.PlayerEvent> = []
+    for _ in 0..r.byte(b)?.to_u64() {
+        let tick = r.u32(b)?
+        let action: core.Action = match r.byte(b)? { 1 => .Left, 2 => .Right, 3 => .HardDrop, _ => fail Malformed {} }
+        events.push(core.PlayerEvent { tick, action })
+    }
+    Log { upto, hash, events }
+}
+
+priv fn Reader.end(r: Reader, b: [u8]) fails { Malformed } {
+    if r.at != b.len() { fail Malformed {} }
+}

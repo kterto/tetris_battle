@@ -1,0 +1,66 @@
+namespace protocol
+
+priv fn sample_log() -> Log {
+    Log {
+        upto: 70_000
+        hash: 0xfedcba9876543210
+        events: [
+            core.PlayerEvent { tick: 1, action: .Left },
+            core.PlayerEvent { tick: 1, action: .Right },
+            core.PlayerEvent { tick: 69_999, action: .HardDrop },
+        ]
+    }
+}
+
+priv fn client_samples() -> Vec<FromClient> {
+    [.Create, .Join("ABC234"), .Played(sample_log()), .Played(Log { upto: 0, hash: 0, events: [] })]
+}
+
+priv fn server_samples() -> Vec<FromServer> {
+    [
+        .Seated { seat: 1, code: "ABC234" },
+        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage),
+        .Start { first: std.u64.MAX, second: 7 },
+        .PeerPlayed(sample_log()), .PeerLeft,
+    ]
+}
+
+test "every client message survives the trip" {
+    for m in client_samples() { assert FromClient.decode(m.encode())? == m }
+}
+
+test "every server message survives the trip" {
+    for m in server_samples() { assert FromServer.decode(m.encode())? == m }
+}
+
+test "cut or padded messages are refused" {
+    for m in client_samples() {
+        let whole = m.encode()
+        for n in 0..whole.len() { assert (try FromClient.decode(whole.view_range(0, n))).is_err() }
+        whole.push_byte(0)
+        assert (try FromClient.decode(whole)).is_err()
+    }
+    for m in server_samples() {
+        let whole = m.encode()
+        for n in 0..whole.len() { assert (try FromServer.decode(whole.view_range(0, n))).is_err() }
+        whole.push_byte(0)
+        assert (try FromServer.decode(whole)).is_err()
+    }
+}
+
+test "random bytes never crash the reader" (seed: u64, mut t: std.Tape) {
+    for _ in 0..200u64 {
+        let junk: Vec<u8> = []
+        for _ in 0..t.pick(40) { junk.push(t.pick(256).to_u8()) }
+        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(6).to_u8() }
+        // Whatever is accepted must mean exactly one thing.
+        if (try FromClient.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
+        if (try FromServer.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
+    }
+    assert seed < std.u64.MAX
+}
+
+test "room codes with other characters are refused" {
+    assert (try FromClient.decode(FromClient.Join("abc234").encode())).is_err()
+    assert (try FromClient.decode(FromClient.Join("AB/234").encode())).is_err()
+}
