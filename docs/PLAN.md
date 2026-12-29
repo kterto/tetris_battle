@@ -266,12 +266,12 @@ Story: we play a game, see who won, play again, and see how many games each of u
 
 ### Proof
 
-- [ ] All shared proof items except the user check
+- [x] All shared proof items except the user check
 - [ ] The user plays it and agrees
-- [ ] Two-browser games end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
-- [ ] A tie counts for nobody, and games won add up over several games, in two browsers
-- [ ] Both screens always show the same result
-- [ ] Thousands of random games on the server always finish, with a winner the rules agree with
+- [x] Two-browser games end by 5 KOs, by KO count at time up, and by lines sent. Tests use a short clock; one run uses the real 2 minutes
+- [x] A tie counts for nobody, and games won add up over several games, in two browsers
+- [x] Both screens always show the same result
+- [x] Thousands of random games on the server always finish, with a winner the rules agree with
 
 ## Cycle 5. Look and feel
 
