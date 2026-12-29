@@ -1,0 +1,10 @@
+/// The browser's side of a game, built as WebAssembly. JavaScript passes input in and paints the view.
+Package {
+    name: "client"
+    caps: []
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "protocol", caps: [] }
+    ]
+    ffi: Ffi { symbols: ["client_*"] }
+}

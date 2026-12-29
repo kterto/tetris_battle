@@ -1,0 +1,22 @@
+namespace client
+
+test "the view has a fixed size in every phase" {
+    let s = Session.new()
+    assert view(s).len() == VIEW_LEN
+    s.receive(.Seated { seat: 1, code: "ABC234" })
+    let waiting = view(s)
+    assert waiting.len() == VIEW_LEN
+    assert waiting.to_str_range(12, 18)? == "ABC234"
+    s.receive(.Start { first: 1, second: 2 })
+    assert view(s).len() == VIEW_LEN && view(s).view_of()[2] == 3
+}
+
+test "the view shows the falling piece once" {
+    let s = Session.new()
+    s.receive(.Seated { seat: 0, code: "ABC234" })
+    s.receive(.Start { first: 1, second: 2 })
+    s.run(4_100_000)
+    let filled: u64 = 0
+    for c in view(s).view_of()[18..218] { if c != 0 { filled += 1 } }
+    assert filled == 4
+}

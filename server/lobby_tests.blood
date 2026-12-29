@@ -1,0 +1,117 @@
+namespace server
+
+priv fn fresh(n: u64) -> Fresh { Fresh { code: n, first: 11, second: 22 } }
+
+priv fn send(mut l: Lobby, from: u64, m: protocol.FromClient) -> Vec<Letter> { l.receive(from, m.encode(), fresh(5)) }
+
+/// Connections 1 and 2 in one room, and its code.
+priv fn pair(mut l: Lobby) -> str {
+    let made = send(mut l, 1, .Create)
+    let code = if made.len() == 1 && made[0].message is .Seated { seat: _, code } { code.clone() } else { "" }
+    let _ = send(mut l, 2, .Join(code.clone()))
+    code
+}
+
+priv fn played(seed: u64, upto: u32) -> protocol.Log {
+    let b = core.Board.new(seed)
+    b.apply(.Left)
+    b.apply(.HardDrop)
+    for _ in 0..upto { b.advance() }
+    let events: Vec<core.PlayerEvent> = [
+        core.PlayerEvent { tick: 0, action: .Left },
+        core.PlayerEvent { tick: 0, action: .HardDrop },
+    ]
+    protocol.Log { upto, hash: b.hash(), events }
+}
+
+priv fn refused(to: u64, why: protocol.Refusal) -> Vec<Letter> { [Letter { to, message: .Refused(why) }] }
+
+test "creating a room gives seat 0 and a code that can be typed" {
+    let l = Lobby.new()
+    let got = send(mut l, 1, .Create)
+    assert got.len() == 1 && got[0].to == 1
+    assert got[0].message is .Seated { seat: 0, .. }
+    assert protocol.FromServer.decode(got[0].message.encode())? == got[0].message
+}
+
+test "joining starts the game for both, with one seed each" {
+    let l = Lobby.new()
+    let made = send(mut l, 1, .Create)
+    let assert .Seated { seat: 0, code } = made[0].message
+    let got = send(mut l, 2, .Join(code.clone()))
+    let want: Vec<Letter> = [
+        Letter { to: 2, message: .Seated { seat: 1, code: code.clone() } },
+        Letter { to: 1, message: .Start { first: 11, second: 22 } },
+        Letter { to: 2, message: .Start { first: 11, second: 22 } },
+    ]
+    assert got == want
+}
+
+test "a third player is refused and the game goes on" {
+    let l = Lobby.new()
+    let code = pair(mut l)
+    assert send(mut l, 3, .Join(code)) == refused(3, .RoomFull)
+    assert send(mut l, 1, .Played(played(11, 3))) == [Letter { to: 2, message: .PeerPlayed(played(11, 3)) }]
+}
+
+test "an unknown room is refused" {
+    let l = Lobby.new()
+    assert send(mut l, 1, .Join("ZZZZZZ")) == refused(1, .UnknownRoom)
+}
+
+test "two rooms never share a code" {
+    let l = Lobby.new()
+    let a = send(mut l, 1, .Create)
+    let b = send(mut l, 2, .Create)
+    assert a.len() == 1 && b.len() == 1
+    assert a[0].message != b[0].message
+}
+
+test "each player's moves go to the other one, from their own seed" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    assert send(mut l, 1, .Played(played(11, 3))) == [Letter { to: 2, message: .PeerPlayed(played(11, 3)) }]
+    assert send(mut l, 2, .Played(played(22, 5))) == [Letter { to: 1, message: .PeerPlayed(played(22, 5)) }]
+}
+
+test "a board that does not match the moves ends the game" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let lie = played(11, 3)
+    lie.hash = 1
+    let got = send(mut l, 1, .Played(move lie))
+    assert got == [Letter { to: 1, message: .Refused(.BadMessage) }, Letter { to: 2, message: .PeerLeft }]
+    assert send(mut l, 2, .Played(played(22, 5))) == refused(2, .BadMessage)
+}
+
+test "a huge jump in time is refused" {
+    let l = Lobby.new()
+    let _ = pair(mut l)
+    let events: Vec<core.PlayerEvent> = []
+    let jump = protocol.Log { upto: std.u32.MAX, hash: 0, events }
+    assert send(mut l, 1, .Played(move jump))[0].message == .Refused(.BadMessage)
+}
+
+test "junk, and moves without a game, are refused" {
+    let l = Lobby.new()
+    assert l.receive(9, [77, 1, 2], fresh(1)) == refused(9, .BadMessage)
+    assert send(mut l, 9, .Played(played(11, 1))) == refused(9, .BadMessage)
+    let _ = send(mut l, 1, .Create)
+    assert send(mut l, 1, .Played(played(11, 1))) == refused(1, .BadMessage)
+}
+
+test "a player cannot sit twice" {
+    let l = Lobby.new()
+    let made = send(mut l, 1, .Create)
+    let assert .Seated { seat: 0, code } = made[0].message
+    assert send(mut l, 1, .Join(code.clone())) == refused(1, .BadMessage)
+    assert send(mut l, 1, .Create) == refused(1, .BadMessage)
+}
+
+test "leaving tells the other player and closes the room" {
+    let l = Lobby.new()
+    let code = pair(mut l)
+    assert l.leave(1) == [Letter { to: 2, message: .PeerLeft }]
+    assert l.leave(2).len() == 0
+    assert send(mut l, 3, .Join(code)) == refused(3, .UnknownRoom)
+}

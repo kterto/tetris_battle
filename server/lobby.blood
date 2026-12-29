@@ -1,0 +1,123 @@
+/// Rooms, with no sockets: connection numbers and messages in, messages out.
+namespace server
+
+/// Unpredictable numbers for one call, drawn by the caller.
+@derive(Copy)
+pub struct Fresh {
+    pub code: u64
+    pub first: u64
+    pub second: u64
+}
+
+@derive(Eq, Show)
+pub struct Letter {
+    pub to: u64
+    pub message: protocol.FromServer
+}
+
+/// 10 seconds. A client reports far more often than this.
+priv const MAX_TICKS_AT_ONCE: u32 = 600
+
+priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+priv struct Room {
+    /// Connection numbers in seat order.
+    players: Vec<u64>
+    boards: Vec<core.Board>
+}
+
+pub struct Lobby {
+    priv rooms: Map<str, Room>
+    /// Which room each seated connection is in.
+    priv seated: Map<u64, str>
+}
+
+pub fn Lobby.new() -> Lobby { Lobby { rooms: Map.new(), seated: Map.new() } }
+
+pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<Letter> {
+    let .Some(message) = (try protocol.FromClient.decode(bytes)).ok() else { return refuse(from, .BadMessage) }
+    match message {
+        .Create => l.create(from, fresh)
+        .Join(code) => l.join(from, code, fresh)
+        .Played(log) => {
+            if (try l.play(from, log)).ok() is .Some(peer) {
+                return [Letter { to: peer, message: .PeerPlayed(log.clone()) }]
+            }
+            let out = refuse(from, .BadMessage)
+            out.append_move(l.leave(from))
+            out
+        }
+    }
+}
+
+/// Forgets a connection. Its room closes, because a game needs both players.
+pub fn Lobby.leave(mut l: Lobby, who: u64) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let .Some(code) = l.seated.remove(who) else { return out }
+    let .Some(room) = l.rooms.remove(code) else { return out }
+    for p in room.players {
+        if p != who {
+            let _ = l.seated.remove(p)
+            out.push(Letter { to: p, message: .PeerLeft })
+        }
+    }
+    out
+}
+
+priv fn refuse(to: u64, why: protocol.Refusal) -> Vec<Letter> { [Letter { to, message: .Refused(why) }] }
+
+priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
+    if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    let n = fresh.code
+    while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
+    let code = room_code(n)
+    l.rooms.insert(code.clone(), Room { players: [from], boards: [] })
+    l.seated.insert(from, code.clone())
+    [Letter { to: from, message: .Seated { seat: 0, code } }]
+}
+
+priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Letter> {
+    if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    let .Some(room) = l.rooms.remove(code) else { return refuse(from, .UnknownRoom) }
+    let out: Vec<Letter> = []
+    if room.players.len() == 2 {
+        out = refuse(from, .RoomFull)
+    } else {
+        room.players.push(from)
+        room.boards = [core.Board.new(fresh.first), core.Board.new(fresh.second)]
+        l.seated.insert(from, code.clone())
+        out.push(Letter { to: from, message: .Seated { seat: 1, code: code.clone() } })
+        for p in room.players { out.push(Letter { to: p, message: .Start { first: fresh.first, second: fresh.second } }) }
+    }
+    l.rooms.insert(code.clone(), move room)
+    out
+}
+
+/// Replays `log` on the server's copy of the board, and returns the other player.
+priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log) -> u64 fails { core.BadLog } {
+    let .Some(code) = l.seated.get_cloned(from) else { fail core.BadLog {} }
+    let .Some(room) = l.rooms.remove(code) else { fail core.BadLog {} }
+    let seat: u64 = if room.players[0] == from { 0 } else { 1 }
+    let ok = room.boards.len() == 2 && try { check_log(mut room.boards[seat], log)?; true } catch { core.BadLog {} => false }
+    let peer = if ok { room.players[1 - seat] } else { 0 }
+    l.rooms.insert(move code, move room)
+    if !ok { fail core.BadLog {} }
+    peer
+}
+
+priv fn check_log(mut b: core.Board, log: protocol.Log) fails { core.BadLog } {
+    if log.upto < b.tick || log.upto - b.tick > MAX_TICKS_AT_ONCE { fail core.BadLog {} }
+    b.replay(log.events, log.upto)?
+    if b.hash() != log.hash { fail core.BadLog {} }
+}
+
+priv fn room_code(n: u64) -> str {
+    let code = ""
+    let rest = n
+    for _ in 0..protocol.CODE_LEN {
+        let i = rest % CODE_LETTERS.len()
+        code.push(CODE_LETTERS[i..i + 1])
+        rest /= CODE_LETTERS.len()
+    }
+    code
+}

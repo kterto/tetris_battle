@@ -1,0 +1,115 @@
+namespace client
+
+priv const SECOND: u32 = 1_000_000
+
+priv fn started(seat: u8) -> Session {
+    let s = Session.new()
+    s.receive(.Seated { seat, code: "ABC234" })
+    s.receive(.Start { first: 11, second: 22 })
+    s
+}
+
+priv fn playing(seat: u8) -> Session {
+    let s = started(seat)
+    s.run(3 * SECOND)
+    s
+}
+
+/// Hands everything `from` wants to say to `to`, as the server would. Returns how many reports.
+priv fn relay(mut from: Session, mut to: Session) -> u64 {
+    let n: u64 = 0
+    while from.next_out() is .Some(m) {
+        if m is .Played(log) {
+            to.receive(.PeerPlayed(log.clone()))
+            n += 1
+        }
+    }
+    n
+}
+
+test "a seat means waiting for the other player" {
+    let s = Session.new()
+    assert s.phase == .Idle
+    s.receive(.Seated { seat: 0, code: "ABC234" })
+    assert s.phase == .Waiting && s.code == "ABC234"
+}
+
+test "the countdown takes three seconds, then play begins" {
+    let s = started(0)
+    assert s.phase == .Countdown && s.countdown == 180
+    s.run(SECOND)
+    assert s.countdown == 120
+    s.run(2 * SECOND - 20_000)
+    assert s.phase == .Countdown
+    s.run(20_000)
+    assert s.phase == .Playing && s.boards[0].tick == 0
+}
+
+test "the clock does not drift with uneven frames" {
+    let s = playing(0)
+    for _ in 0..1000u64 { s.run(7_000) }
+    assert s.boards[0].tick == 420
+}
+
+test "each seat plays its own seed" {
+    let a = playing(0)
+    let b = playing(1)
+    assert a.boards[0] == core.Board.new(11) && a.boards[1] == core.Board.new(22)
+    assert b.boards[0] == core.Board.new(22) && b.boards[1] == core.Board.new(11)
+}
+
+test "keys act at once, and only during play" {
+    let s = started(0)
+    let x = s.boards[0].piece.x
+    s.press(.Left)
+    assert s.boards[0].piece.x == x
+    s.run(3 * SECOND)
+    s.press(.Left)
+    assert s.boards[0].piece.x == x - 1
+}
+
+test "two sessions show the same two boards" (seed: u64, mut t: std.Tape) {
+    let a = playing(0)
+    let b = playing(1)
+    let sent: u64 = 0
+    for _ in 0..300u64 {
+        if t.pick(4) == 0 { a.press(if t.pick(2) == 0 { .Left } else { .HardDrop }) }
+        if t.pick(4) == 0 { b.press(if t.pick(2) == 0 { .Right } else { .HardDrop }) }
+        a.run(16_667)
+        b.run(16_667)
+        sent += relay(mut a, mut b)
+        sent += relay(mut b, mut a)
+    }
+    assert sent >= 190 && seed < 8
+    assert !a.broken && !b.broken
+    assert a.boards[0].tick == 300 && b.boards[1].tick == 300
+    assert a.boards[0] == b.boards[1] && b.boards[0] == a.boards[1]
+}
+
+test "a report that does not add up is noticed" {
+    let s = playing(0)
+    s.receive(.PeerPlayed(protocol.Log { upto: 3, hash: 1, events: [] }))
+    assert s.broken
+}
+
+test "a flood of keys still fits in messages" {
+    let s = playing(0)
+    for _ in 0..700u64 { s.press(.Left) }
+    s.run(SECOND)
+    let events: u64 = 0
+    while s.next_out() is .Some(m) {
+        let _ = m.encode()
+        if m is .Played(log) { events += log.events.len() }
+    }
+    assert events == 700
+}
+
+test "refusal and a lost partner stop play" {
+    let s = playing(0)
+    s.receive(.PeerLeft)
+    s.run(SECOND)
+    assert s.phase == .PeerLeft && s.boards[0].tick == 0
+    let r = Session.new()
+    r.receive(.Refused(.RoomFull))
+    assert r.phase == .Refused(.RoomFull)
+}

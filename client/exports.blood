@@ -1,0 +1,99 @@
+/// The functions JavaScript calls. A session lives behind the number `client_new` returns.
+namespace client
+
+/// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our cells, their cells.
+pub const VIEW_LEN: u64 = 418
+
+@export("client_new")
+pub fn client_new() -> u64 {
+    match std.hot.try_box_new(Session.new()) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+@export("client_receive")
+pub fn client_receive(h: u64, bytes: [u8]) -> bool {
+    let .Some(m) = (try protocol.FromServer.decode(bytes)).ok() else { return false }
+    std.hot.try_with_box_mut<Session, bool>(h, { mut s =>
+        s.receive(m)
+        true
+    }) ?? false
+}
+
+/// 1 left, 2 right, 3 hard drop.
+@export("client_press")
+pub fn client_press(h: u64, key: u32) {
+    let action: core.Action = match key { 1 => .Left, 2 => .Right, 3 => .HardDrop, _ => return }
+    let _ = std.hot.try_with_box_mut<Session, ()>(h, { mut s => s.press(action) })
+}
+
+@export("client_run")
+pub fn client_run(h: u64, elapsed_us: u32) {
+    let _ = std.hot.try_with_box_mut<Session, ()>(h, { mut s => s.run(elapsed_us) })
+}
+
+/// Writes the next message to send and returns its length, or 0 when there is none.
+@export("client_out")
+pub fn client_out(h: u64, mut out: [u8]) -> u32 {
+    let next = std.hot.try_with_box_mut<Session, Option<protocol.FromClient>>(h, { mut s => s.next_out() }) ?? .None
+    if next is .Some(m) { copy(m.encode(), mut out) } else { 0 }
+}
+
+@export("client_create")
+pub fn client_create(mut out: [u8]) -> u32 { copy(protocol.FromClient.Create.encode(), mut out) }
+
+/// 0 when `code` cannot be a room code.
+@export("client_join")
+pub fn client_join(code: [u8], mut out: [u8]) -> u32 {
+    let text = std.bytes.to_str(code) ?? ""
+    let bytes = protocol.FromClient.Join(text).encode()
+    if (try protocol.FromClient.decode(bytes)).is_err() { return 0 }
+    copy(bytes, mut out)
+}
+
+@export("client_view")
+pub fn client_view(h: u64, mut out: [u8]) -> u32 {
+    let bytes = std.hot.try_with_box<Session, std.bytes.Bytes>(h, { s => view(s) }) ?? std.bytes.Bytes.new()
+    copy(bytes, mut out)
+}
+
+priv fn copy(from: std.bytes.Bytes, mut to: [u8]) -> u32 requires from.len() <= to.len() {
+    for i in 0..from.len() { to[i] = from.view_of()[i] }
+    from.len().to_u32()
+}
+
+pub fn view(s: Session) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(VIEW_LEN)
+    let (phase, refusal): (u8, u8) = match s.phase {
+        .Idle => (0, 0)
+        .Waiting => (1, 0)
+        .Countdown => (2, 0)
+        .Playing => (3, 0)
+        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3 })
+        .PeerLeft => (5, 0)
+    }
+    out.push_byte(phase)
+    out.push_byte(refusal)
+    out.push_byte(((s.countdown + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND).to_u8())
+    out.push_byte(if s.broken { 1 } else { 0 })
+    for seat in 0..2u64 { out.push_u32_le(if s.boards.get_view(seat) is .Some(b) { b.tick } else { 0 }) }
+    for i in 0..protocol.CODE_LEN { out.push_byte(if i < s.code.len() { s.code.byte(i) } else { ' ' }) }
+    for seat in 0..2u64 {
+        if s.boards.get_view(seat) is .Some(b) { put_cells(mut out, b) } else {
+            for _ in 0..200u64 { out.push_byte(0) }
+        }
+    }
+    out
+}
+
+/// The visible rows, with the falling piece drawn in.
+priv fn put_cells(mut out: std.bytes.Bytes, b: core.Board) {
+    let piece = b.piece.cells()
+    for y in core.TOP..core.ROWS {
+        for x in 0..core.COLS {
+            let c = b.at(x, y)
+            if !b.over {
+                for p in piece { if p.0 == x && p.1 == y { c = b.piece.kind } }
+            }
+            out.push_byte(c)
+        }
+    }
+}

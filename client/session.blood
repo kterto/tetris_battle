@@ -1,0 +1,92 @@
+namespace client
+
+pub const TICKS_PER_SECOND: u32 = 60
+pub const COUNTDOWN_TICKS: u32 = 180
+/// How often our moves go to the server.
+pub const REPORT_TICKS: u32 = 3
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Idle, Waiting, Countdown, Playing, Refused(protocol.Refusal), PeerLeft }
+
+pub struct Session {
+    pub phase: Phase
+    pub code: str
+    pub countdown: u32
+    /// Ours, then the other player's. Empty until the game starts.
+    pub boards: Vec<core.Board>
+    /// The other player's board stopped matching what they reported.
+    pub broken: bool
+    priv seat: u8
+    priv pending: Vec<core.PlayerEvent>
+    priv outbox: Vec<protocol.FromClient>
+    /// Time not yet turned into ticks, in 60ths of a microsecond.
+    priv spare: u64
+}
+
+pub fn Session.new() -> Session {
+    Session {
+        phase: .Idle, code: "", countdown: 0, boards: [], broken: false
+        seat: 0, pending: [], outbox: [], spare: 0
+    }
+}
+
+pub fn Session.receive(mut s: Session, m: protocol.FromServer) {
+    match m {
+        .Seated { seat, code } => {
+            s.seat = seat
+            s.code = code.clone()
+            s.phase = .Waiting
+        }
+        .Refused(why) => s.phase = .Refused(why)
+        .Start { first, second } => {
+            let (ours, theirs) = if s.seat == 0 { (first, second) } else { (second, first) }
+            s.boards = [core.Board.new(ours), core.Board.new(theirs)]
+            s.countdown = COUNTDOWN_TICKS
+            s.spare = 0
+            s.phase = .Countdown
+        }
+        .PeerPlayed(log) => {
+            if s.boards.len() == 2 {
+                let ok = try { s.boards[1].replay(log.events, log.upto)?; true } catch { core.BadLog {} => false }
+                if !ok || s.boards[1].hash() != log.hash { s.broken = true }
+            }
+        }
+        .PeerLeft => s.phase = .PeerLeft
+    }
+}
+
+pub fn Session.press(mut s: Session, action: core.Action) {
+    if s.phase != .Playing { return }
+    s.boards[0].apply(action)
+    s.pending.push(core.PlayerEvent { tick: s.boards[0].tick, action })
+    if s.pending.len() == protocol.MAX_EVENTS { s.report() }
+}
+
+/// Moves the countdown or the game forward by real time.
+pub fn Session.run(mut s: Session, elapsed_us: u32) {
+    s.spare += elapsed_us.to_u64() * TICKS_PER_SECOND.to_u64()
+    while s.spare >= 1_000_000 {
+        s.spare -= 1_000_000
+        match s.phase {
+            .Countdown => {
+                s.countdown -= 1
+                if s.countdown == 0 { s.phase = .Playing }
+            }
+            .Playing => {
+                s.boards[0].advance()
+                if s.boards[0].tick % REPORT_TICKS == 0 { s.report() }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// The next message to send, oldest first.
+pub fn Session.next_out(mut s: Session) -> Option<protocol.FromClient> {
+    if s.outbox.is_empty() { .None } else { (try s.outbox.remove(0)).ok() }
+}
+
+priv fn Session.report(mut s: Session) {
+    let events = std.mem.take(mut s.pending)
+    s.outbox.push(.Played(protocol.Log { upto: s.boards[0].tick, hash: s.boards[0].hash(), events }))
+}
