@@ -5,9 +5,14 @@ pub const ROWS: i32 = 40
 /// Rows above this one are hidden.
 pub const TOP: i32 = 20
 pub const TICKS_PER_ROW: u32 = 60
+/// How long a landed piece waits before it locks.
+pub const LOCK_TICKS: u32 = 30
+/// How many times a move or turn can restart that wait.
+pub const MAX_RESTARTS: u32 = 15
+pub const PREVIEW: u64 = 5
 
 @derive(Copy, Eq, Show)
-pub enum Action { Left, Right, HardDrop }
+pub enum Action { Left, Right, SoftDrop, HardDrop, Clockwise, CounterClockwise, Hold }
 
 @derive(Copy, Eq, Show)
 pub struct PlayerEvent {
@@ -22,6 +27,8 @@ pub struct BadLog {}
 @derive(Copy, Eq, Show)
 pub struct Piece {
     pub kind: u8
+    /// Quarter turns clockwise, 0 to 3.
+    pub turn: u8
     pub x: i32
     pub y: i32
 }
@@ -33,20 +40,37 @@ pub struct Board {
     pub piece: Piece
     pub tick: u32
     pub over: bool
+    /// The kind set aside, or 0.
+    pub held: u8
+    /// Kinds still to come, soonest first. Never fewer than `PREVIEW`.
+    pub queue: Vec<u8>
     priv rng: u64
+    /// Ticks since the last row fallen.
     priv fall: u32
+    /// Ticks since landing.
+    priv landed: u32
+    priv restarts: u32
+    /// The lowest row this piece has reached.
+    priv lowest: i32
+    priv hold_used: bool
 }
 
 pub fn Board.new(seed: u64) -> Board {
     let b = Board {
         cells: Vec.filled((COLS * ROWS).to_u64(), 0)
-        piece: Piece { kind: 1, x: 0, y: 0 }
+        piece: Piece { kind: 1, turn: 0, x: 0, y: 0 }
         tick: 0
         over: false
+        held: 0
+        queue: []
         rng: seed
         fall: 0
+        landed: 0
+        restarts: 0
+        lowest: 0
+        hold_used: false
     }
-    b.spawn()
+    b.spawn_next()
     b
 }
 
@@ -55,12 +79,19 @@ pub fn Board.at(b: Board, x: i32, y: i32) -> u8 { b.cells[(y * COLS + x).to_u64(
 /// The board squares `p` covers, as (column, row).
 pub fn Piece.cells(p: Piece) -> [(i32, i32); 4] {
     let shape = SHAPES[p.kind.to_u64() - 1]
-    [
-        (p.x + shape[0].0, p.y + shape[0].1),
-        (p.x + shape[1].0, p.y + shape[1].1),
-        (p.x + shape[2].0, p.y + shape[2].1),
-        (p.x + shape[3].0, p.y + shape[3].1),
-    ]
+    [p.square(shape[0]), p.square(shape[1]), p.square(shape[2]), p.square(shape[3])]
+}
+
+/// Turns one square inside the piece's box, then places it on the board.
+priv fn Piece.square(p: Piece, at: (i32, i32)) -> (i32, i32) {
+    let last: i32 = if p.kind == I { 3 } else { 2 }
+    let (x, y) = match p.turn {
+        0 => (at.0, at.1)
+        1 => (last - at.1, at.0)
+        2 => (last - at.0, last - at.1)
+        _ => (at.1, last - at.0)
+    }
+    (p.x + x, p.y + y)
 }
 
 /// Does what the player asked, at the current tick.
@@ -69,10 +100,14 @@ pub fn Board.apply(mut b: Board, action: Action) {
     match action {
         .Left => { let _ = b.shift(0 - 1, 0) }
         .Right => { let _ = b.shift(1, 0) }
+        .SoftDrop => { if b.shift(0, 1) { b.fall = 0 } }
         .HardDrop => {
             while b.shift(0, 1) {}
             b.lock()
         }
+        .Clockwise => b.rotate(1)
+        .CounterClockwise => b.rotate(3)
+        .Hold => b.hold()
     }
 }
 
@@ -80,10 +115,15 @@ pub fn Board.apply(mut b: Board, action: Action) {
 pub fn Board.advance(mut b: Board) {
     b.tick += 1
     if b.over { return }
-    b.fall += 1
-    if b.fall < TICKS_PER_ROW { return }
-    b.fall = 0
-    if !b.shift(0, 1) { b.lock() }
+    if b.can_fall() {
+        b.fall += 1
+        if b.fall < TICKS_PER_ROW { return }
+        b.fall = 0
+        let _ = b.shift(0, 1)
+    } else {
+        b.landed += 1
+    }
+    if !b.can_fall() && (b.landed >= LOCK_TICKS || b.restarts >= MAX_RESTARTS) { b.lock() }
 }
 
 /// Plays a recorded stretch of the game, ending at tick `upto`. On failure the board is part-way.
@@ -101,11 +141,16 @@ pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails { BadL
 pub fn Board.hash(b: Board) -> u64 {
     let h: u64 = 0xcbf29ce484222325
     for c in b.cells { h = mix(h, c.to_u64()) }
-    for v in [b.piece.kind.to_u64(), b.piece.x.to_u64(), b.piece.y.to_u64(), b.tick.to_u64(), b.rng, b.fall.to_u64()] {
-        h = mix(h, v)
-    }
+    for v in [b.piece.kind.to_u64(), b.piece.turn.to_u64(), b.piece.x.to_u64(), b.piece.y.to_u64()] { h = mix(h, v) }
+    for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32()] { h = mix(h, v.to_u64()) }
+    for kind in b.queue { h = mix(h, kind.to_u64()) }
+    h = mix(mix(h, b.rng), b.held.to_u64())
+    h = mix(h, if b.hold_used { 1 } else { 0 })
     mix(h, if b.over { 1 } else { 0 })
 }
+
+priv const I: u8 = 1
+priv const O: u8 = 2
 
 /// Indexed by kind - 1: I, O, T, S, Z, J, L.
 priv const SHAPES: [[(i32, i32); 4]; 7] = [
@@ -128,20 +173,124 @@ priv fn fits(b: Board, p: Piece) -> bool {
 priv fn Board.shift(mut b: Board, dx: i32, dy: i32) -> bool {
     let next = Piece { x: b.piece.x + dx, y: b.piece.y + dy, ..b.piece }
     if !fits(b, next) { return false }
-    b.piece = next
+    b.move_to(next)
     true
 }
 
-priv fn Board.lock(mut b: Board) {
-    for c in b.piece.cells() { b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind }
-    b.spawn()
+priv fn Board.can_fall(b: Board) -> bool { fits(b, Piece { y: b.piece.y + 1, ..b.piece }) }
+
+priv fn Board.rotate(mut b: Board, quarters: u8) {
+    let p = b.piece
+    if p.kind == O { return }
+    let turn = (p.turn + quarters) % 4
+    for k in kicks(p.kind, p.turn, turn) {
+        let next = Piece { kind: p.kind, turn, x: p.x + k.0, y: p.y - k.1 }
+        if fits(b, next) {
+            b.move_to(next)
+            return
+        }
+    }
 }
 
-priv fn Board.spawn(mut b: Board) {
-    let kind = (b.random() % 7).to_u8() + 1
-    b.piece = Piece { kind, x: 3, y: TOP - 1 }
+/// Where to try a turned piece, in order, as (right, up).
+priv fn kicks(kind: u8, from: u8, to: u8) -> [(i32, i32); 5] {
+    let table = if kind == I { I_OFFSETS } else { OFFSETS }
+    let a = table[from.to_u64()]
+    let b = table[to.to_u64()]
+    let out = a
+    for i in 0..5u64 { out[i] = (a[i].0 - b[i].0, a[i].1 - b[i].1) }
+    out
+}
+
+/// The standard SRS kicks. A kick is the offset of the old turn minus the offset of the new one.
+priv const OFFSETS: [[(i32, i32); 5]; 4] = [
+    [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+    [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+]
+
+priv const I_OFFSETS: [[(i32, i32); 5]; 4] = [
+    [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+    [(0, 0), (2, 0), (-1, 0), (2, 1), (-1, -2)],
+    [(0, 0), (3, 0), (-3, 0), (3, -1), (-3, -1)],
+    [(0, 0), (1, 0), (-2, 0), (1, -2), (-2, 1)],
+]
+
+/// Reaching a new lowest row gives a piece its full wait and all its restarts again.
+priv fn Board.move_to(mut b: Board, next: Piece) {
+    let resting = !b.can_fall()
+    b.piece = next
+    if next.y > b.lowest {
+        b.lowest = next.y
+        b.restarts = 0
+        b.landed = 0
+    } else if resting && b.restarts < MAX_RESTARTS {
+        b.restarts += 1
+        b.landed = 0
+    }
+}
+
+priv fn Board.hold(mut b: Board) {
+    if b.hold_used { return }
+    let kind = b.piece.kind
+    if b.held == 0 { b.spawn_next() } else { b.spawn(b.held) }
+    b.held = kind
+    b.hold_used = true
+}
+
+priv fn Board.lock(mut b: Board) {
+    let seen = false
+    for c in b.piece.cells() {
+        b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind
+        if c.1 >= TOP { seen = true }
+    }
+    b.clear_rows()
+    b.spawn_next()
+    if !seen { b.over = true }
+}
+
+priv fn Board.clear_rows(mut b: Board) {
+    let to = ROWS - 1
+    for up in 0..ROWS {
+        let from = ROWS - 1 - up
+        let full = true
+        for x in 0..COLS { if b.at(x, from) == 0 { full = false } }
+        if full { continue }
+        for x in 0..COLS { b.cells[(to * COLS + x).to_u64()] = b.at(x, from) }
+        to -= 1
+    }
+    for i in 0..((to + 1) * COLS).to_u64() { b.cells[i] = 0 }
+}
+
+priv fn Board.spawn_next(mut b: Board) {
+    if b.queue.len() <= PREVIEW { b.add_bag() }
+    let kind = b.queue[0]
+    b.queue = b.queue[1..].to_vec()
+    b.spawn(kind)
+}
+
+priv fn Board.spawn(mut b: Board, kind: u8) {
+    b.piece = Piece { kind, turn: 0, x: 3, y: TOP - 1 }
     b.fall = 0
+    b.landed = 0
+    b.restarts = 0
+    b.lowest = b.piece.y
+    b.hold_used = false
     if !fits(b, b.piece) { b.over = true }
+}
+
+/// One of each kind, shuffled.
+priv fn Board.add_bag(mut b: Board) {
+    let bag: [u8; 7] = [1, 2, 3, 4, 5, 6, 7]
+    for done in 0..6u64 {
+        let i = 6 - done
+        let j = b.random() % (i + 1)
+        let kind = bag[i]
+        bag[i] = bag[j]
+        bag[j] = kind
+    }
+    for kind in bag { b.queue.push(kind) }
 }
 
 /// splitmix64.
@@ -156,3 +305,11 @@ priv fn Board.random(mut b: Board) -> u64 {
 
 @overflow(wrap)
 priv fn mix(h: u64, v: u64) -> u64 { (h ^ v) * 0x100000001b3 }
+
+/// Where the piece would land.
+pub fn Board.ghost(b: Board) -> Piece {
+    let p = b.piece
+    let y = p.y
+    while fits(b, Piece { y: y + 1, ..p }) { y += 1 }
+    Piece { y, ..p }
+}

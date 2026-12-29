@@ -1,0 +1,350 @@
+namespace core
+
+priv fn count(b: Board) -> u64 {
+    let n: u64 = 0
+    for c in b.cells { if c != 0 { n += 1 } }
+    n
+}
+
+priv fn put(mut b: Board, x: i32, y: i32) { b.cells[(y * COLS + x).to_u64()] = 1 }
+
+priv fn has(p: Piece, x: i32, y: i32) -> bool {
+    for c in p.cells() { if c.0 == x && c.1 == y { return true } }
+    false
+}
+
+priv fn with(kind: u8) -> Board {
+    let b = Board.new(1)
+    b.piece = Piece { kind, turn: 0, x: 3, y: 19 }
+    b
+}
+
+priv fn wait(mut b: Board, ticks: u32) { for _ in 0..ticks { b.advance() } }
+
+@overflow(wrap)
+priv fn scramble(mut r: u64) -> u64 {
+    r = r * 6364136223846793005 + 1442695040888963407
+    r >> 33
+}
+
+test "every seven pieces hold each kind once" (seed: u64) {
+    let b = Board.new(seed)
+    let order: Vec<u8> = [b.piece.kind]
+    while order.len() < 70 {
+        assert b.queue.len() >= PREVIEW
+        order.push(b.queue[0])
+        b.cells = Vec.filled(400, 0)
+        b.apply(.HardDrop)
+        assert b.piece.kind == order[order.len() - 1]
+    }
+    for bag in 0..10u64 {
+        let kinds: Set<u8> = Set.new()
+        for i in 0..7u64 { kinds.insert(order[bag * 7 + i]) }
+        assert kinds.len() == 7
+    }
+}
+
+test "seeds give different orders" {
+    let orders: Set<u64> = Set.new()
+    for seed in 0..50u64 {
+        let b = Board.new(seed)
+        let n = b.piece.kind.to_u64()
+        for i in 0..5u64 { n = n * 8 + b.queue[i].to_u64() }
+        orders.insert(n)
+    }
+    assert orders.len() > 40
+}
+
+test "a T turns through its four shapes" {
+    let b = with(3)
+    b.apply(.Clockwise)
+    assert has(b.piece, 4, 19) && has(b.piece, 4, 20) && has(b.piece, 4, 21) && has(b.piece, 5, 20)
+    b.apply(.Clockwise)
+    assert has(b.piece, 3, 20) && has(b.piece, 4, 20) && has(b.piece, 5, 20) && has(b.piece, 4, 21)
+    b.apply(.Clockwise)
+    assert has(b.piece, 4, 19) && has(b.piece, 4, 20) && has(b.piece, 4, 21) && has(b.piece, 3, 20)
+    b.apply(.Clockwise)
+    assert has(b.piece, 4, 19) && has(b.piece, 3, 20) && has(b.piece, 4, 20) && has(b.piece, 5, 20)
+}
+
+test "an I turns to the third column of its box" {
+    let b = with(1)
+    b.apply(.Clockwise)
+    for y in 19..23i32 { assert has(b.piece, 5, y) }
+    b.apply(.CounterClockwise)
+    b.apply(.CounterClockwise)
+    for y in 19..23i32 { assert has(b.piece, 4, y) }
+}
+
+test "turning back undoes a turn in open space" {
+    for kind in 1..=7u8 {
+        let b = with(kind)
+        let start = b.piece
+        b.apply(.Clockwise)
+        assert kind == 2 || b.piece != start
+        b.apply(.CounterClockwise)
+        assert b.piece == start
+        for _ in 0..4u64 { b.apply(.CounterClockwise) }
+        assert b.piece == start
+    }
+}
+
+test "wall kicks match the published SRS tables" {
+    // Offsets are right and up, as published. Turns: 0 spawn, 1 right, 2 upside down, 3 left.
+    let steps: [(u8, u8); 8] = [(0, 1), (1, 0), (1, 2), (2, 1), (2, 3), (3, 2), (3, 0), (0, 3)]
+    let most: [[(i32, i32); 5]; 8] = [
+        [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+        [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+        [(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+        [(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+        [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+        [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+        [(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+        [(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+    ]
+    let long: [[(i32, i32); 5]; 8] = [
+        [(0, 0), (-2, 0), (1, 0), (-2, -1), (1, 2)],
+        [(0, 0), (2, 0), (-1, 0), (2, 1), (-1, -2)],
+        [(0, 0), (-1, 0), (2, 0), (-1, 2), (2, -1)],
+        [(0, 0), (1, 0), (-2, 0), (1, -2), (-2, 1)],
+        [(0, 0), (2, 0), (-1, 0), (2, 1), (-1, -2)],
+        [(0, 0), (-2, 0), (1, 0), (-2, -1), (1, 2)],
+        [(0, 0), (1, 0), (-2, 0), (1, -2), (-2, 1)],
+        [(0, 0), (-1, 0), (2, 0), (-1, 2), (2, -1)],
+    ]
+    for i in 0..8u64 {
+        for kind in 3..=7u8 { assert kicks(kind, steps[i].0, steps[i].1) == most[i] }
+        assert kicks(1, steps[i].0, steps[i].1) == long[i]
+    }
+}
+
+test "a turn against the wall is pushed back in" {
+    let b = with(3)
+    b.apply(.Clockwise)
+    for _ in 0..9u64 { b.apply(.Left) }
+    assert b.piece.x == 0 - 1
+    b.apply(.Clockwise)
+    assert b.piece.turn == 2 && b.piece.x == 0
+}
+
+test "a kick can lift a piece upwards" {
+    let b = with(3)
+    b.piece = Piece { kind: 3, turn: 0, x: 3, y: 38 }
+    b.apply(.Clockwise)
+    assert b.piece == Piece { kind: 3, turn: 1, x: 2, y: 37 }
+}
+
+test "a turn with no room does nothing" {
+    let b = with(1)
+    b.cells = Vec.filled(400, 1)
+    b.piece = Piece { kind: 1, turn: 0, x: 3, y: 30 }
+    for x in 3..7i32 { b.cells[(31 * COLS + x).to_u64()] = 0 }
+    let before = b.piece
+    b.apply(.Clockwise)
+    b.apply(.CounterClockwise)
+    assert b.piece == before
+}
+
+test "a full row is removed and the rows above move down" {
+    let b = with(1)
+    for x in 0..COLS { if x < 3 || x > 6 { put(mut b, x, 39) } }
+    put(mut b, 0, 38)
+    put(mut b, 9, 30)
+    b.apply(.HardDrop)
+    assert count(b) == 2
+    assert b.at(0, 39) == 1 && b.at(9, 31) == 1
+}
+
+test "one piece can remove four rows, even with a gap between" {
+    let b = with(1)
+    for y in 36..40i32 { for x in 0..COLS { if x != 5 { put(mut b, x, y) } } }
+    b.apply(.Clockwise)
+    b.apply(.HardDrop)
+    assert count(b) == 0
+    let c = with(1)
+    for y in 36..40i32 { for x in 0..COLS { if x != 5 && !(y == 37 && x == 0) { put(mut c, x, y) } } }
+    c.apply(.Clockwise)
+    c.apply(.HardDrop)
+    assert count(c) == 9 && c.at(0, 39) == 0 && c.at(5, 39) != 0
+}
+
+test "a soft drop moves one row and never locks" {
+    let b = with(3)
+    b.apply(.SoftDrop)
+    assert b.piece.y == 20
+    for _ in 0..40u64 { b.apply(.SoftDrop) }
+    assert b.piece.y == 38 && count(b) == 0
+}
+
+test "a soft drop restarts the wait for the next row" {
+    let b = with(3)
+    wait(mut b, 59)
+    b.apply(.SoftDrop)
+    b.advance()
+    assert b.piece.y == 20
+}
+
+test "a landed piece locks after half a second" {
+    let b = with(3)
+    for _ in 0..19u64 { b.apply(.SoftDrop) }
+    wait(mut b, 29)
+    assert count(b) == 0
+    b.advance()
+    assert count(b) == 4
+}
+
+test "moving a landed piece restarts the half second" {
+    let b = with(3)
+    for _ in 0..19u64 { b.apply(.SoftDrop) }
+    wait(mut b, 29)
+    b.apply(.Left)
+    wait(mut b, 29)
+    b.apply(.Clockwise)
+    assert b.piece.turn == 1 && count(b) == 0
+}
+
+test "a blocked move does not restart the half second" {
+    let b = with(3)
+    for _ in 0..19u64 { b.apply(.SoftDrop) }
+    for _ in 0..9u64 { b.apply(.Left) }
+    wait(mut b, 29)
+    b.apply(.Left)
+    b.advance()
+    assert count(b) == 4
+}
+
+test "a landed piece cannot be kept alive for ever" {
+    for action in [Action.Clockwise, Action.Left] {
+        let b = with(3)
+        for _ in 0..19u64 { b.apply(.SoftDrop) }
+        let ticks: u32 = 0
+        while count(b) == 0 && ticks < 5000 {
+            b.apply(action)
+            if action == .Left && ticks % 2 == 1 { for _ in 0..2u64 { b.apply(.Right) } }
+            b.advance()
+            ticks += 1
+        }
+        assert ticks < 1000
+    }
+}
+
+test "the first hold takes the next piece and later ones swap" {
+    let b = Board.new(5)
+    let first = b.piece.kind
+    let second = b.queue[0]
+    let third = b.queue[1]
+    b.apply(.Clockwise)
+    b.apply(.Hold)
+    assert b.held == first && b.piece.kind == second && b.queue[0] == third
+    b.apply(.HardDrop)
+    b.apply(.Hold)
+    assert b.held == third && b.piece == Piece { kind: first, turn: 0, x: 3, y: 19 }
+}
+
+test "hold works once per piece" {
+    let b = Board.new(5)
+    b.apply(.Hold)
+    let before = b.hash()
+    b.apply(.Hold)
+    assert b.hash() == before
+    b.apply(.HardDrop)
+    b.apply(.Hold)
+    assert b.hash() != before && b.held != 0
+}
+
+test "the ghost shows where a hard drop lands" (seed: u64, mut t: std.Tape) {
+    let b = Board.new(seed)
+    for _ in 0..30u64 {
+        if b.over { break }
+        for _ in 0..t.pick(6) { b.apply(match t.pick(3) { 0 => .Left, 1 => .Right, _ => .Clockwise }) }
+        let ghost = b.ghost()
+        assert ghost.y >= b.piece.y && ghost.x == b.piece.x && ghost.turn == b.piece.turn
+        let floor = false
+        for c in ghost.cells() {
+            assert b.at(c.0, c.1) == 0
+            if c.1 == ROWS - 1 || b.at(c.0, c.1 + 1) != 0 { floor = true }
+        }
+        assert floor
+        b.apply(.HardDrop)
+    }
+}
+
+test "locking wholly above the visible rows ends the game" {
+    let b = with(1)
+    for x in 0..COLS { put(mut b, x, 20) }
+    b.cells[(20 * COLS + 9).to_u64()] = 0
+    b.piece = Piece { kind: 1, turn: 0, x: 0, y: 18 }
+    b.apply(.HardDrop)
+    assert b.over
+}
+
+test "the hash notices the held piece" {
+    let a = Board.new(5)
+    let b = Board.new(5)
+    a.held = 3
+    assert a.hash() != b.hash()
+}
+
+test "random games keep every rule" {
+    let games: u64 = 300
+    let moves: Vec<Action> = [.Left, .Left, .Left, .Right, .Right, .Right, .SoftDrop, .HardDrop, .Clockwise, .Clockwise, .CounterClockwise, .Hold]
+    let cleared: u64 = 0
+    for seed in 0..games {
+        let b = Board.new(seed)
+        let r = seed
+        // A well four wide, so random play clears rows often.
+        for y in 32..ROWS { for x in 0..COLS { if x < 3 || x > 6 { put(mut b, x, y) } } }
+        let before = count(b)
+        for _ in 0..400u64 {
+            if b.over { break }
+            b.apply(moves[scramble(mut r) % moves.len()])
+            b.advance()
+            let after = count(b)
+            if after != before {
+                assert (before + 4 - after) % 10 == 0 && before + 4 >= after
+                if after < before { cleared += 1 }
+            }
+            before = after
+            for y in 0..ROWS {
+                let gap = false
+                for x in 0..COLS { if b.at(x, y) == 0 { gap = true } }
+                assert gap
+            }
+            let squares: Set<i32> = Set.new()
+            for c in b.piece.cells() {
+                squares.insert(c.1 * COLS + c.0)
+                assert b.over || (c.0 >= 0 && c.0 < COLS && c.1 >= 0 && c.1 < ROWS && b.at(c.0, c.1) == 0)
+            }
+            assert squares.len() == 4
+        }
+    }
+    assert cleared > 0
+}
+
+test "moves at the very moment of landing count towards the limit" {
+    let b = with(3)
+    for _ in 0..19u64 { b.apply(.SoftDrop) }
+    for n in 0..14u64 { b.apply(if n % 2 == 0 { .Left } else { .Right }) }
+    b.advance()
+    assert count(b) == 0
+    b.apply(.Left)
+    b.advance()
+    assert count(b) == 4
+}
+
+test "falling to a lower row gives a piece its full wait again" {
+    let b = with(2)
+    for x in 3..7i32 { put(mut b, x, 25) }
+    for _ in 0..4u64 { b.apply(.SoftDrop) }
+    for _ in 0..7u64 {
+        b.apply(.Left)
+        b.apply(.Right)
+    }
+    for _ in 0..4u64 { b.apply(.Left) }
+    assert b.ghost() != b.piece
+    while b.ghost() != b.piece { b.advance() }
+    wait(mut b, 29)
+    assert count(b) == 4
+    b.advance()
+    assert count(b) == 8
+}
