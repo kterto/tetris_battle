@@ -27,11 +27,11 @@ test "a new piece shows in the top visible row" (seed: u64) {
 test "a piece falls one row per second" {
     let b = Board.new(1)
     let y = b.piece.y
-    for _ in 1..TICKS_PER_ROW { b.advance() }
+    for _ in 0..59u64 { b.advance() }
     assert b.piece.y == y
     b.advance()
     assert b.piece.y == y + 1
-    assert b.tick == TICKS_PER_ROW
+    assert b.tick == 60
 }
 
 test "walls stop a piece on both sides" (seed: u64) {

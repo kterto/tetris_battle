@@ -4,11 +4,13 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** Cycle 1, first unchecked box.
+**Next action:** the user tries Cycle 1 (`make run`, then http://localhost:8080 in two windows). After they agree, start Cycle 2.
+
+Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
 
 | Cycle | What a player can do afterwards | State |
 |---|---|---|
-| 1 | Open a link, join a friend, see both boards move | in progress |
+| 1 | Open a link, join a friend, see both boards move | built and proven, waiting for the user |
 | 2 | Play the full falling-block game side by side | not started |
 | 3 | Attack the friend and score KOs | not started |
 | 4 | Win a best-of-3 match and rematch | not started |
@@ -93,9 +95,11 @@ Server: one thread and one poll loop, `std.sys` sockets, with the WebSocket hand
 **A board is a pure function of a seed and an ordered event log.** The game runs at 60 ticks per second:
 
 ```rust
-pub enum EventKind { Input(Action), Garbage(u32) }  // Garbage holds the attack id
-pub struct PlayerEvent { pub tick: u32, pub kind: EventKind }
-pub fn Board.step(mut b: Board, events: [PlayerEvent]) -> Vec<Effect>
+pub struct PlayerEvent { pub tick: u32, pub action: Action }  // Cycle 3 adds incoming garbage
+pub fn Board.apply(mut b: Board, action: Action)
+pub fn Board.advance(mut b: Board)
+pub fn Board.replay(mut b: Board, events: [PlayerEvent], upto: u32) fails BadLog
+pub fn Board.hash(b: Board) -> u64
 ```
 
 - Your own board reacts at once, with no network wait. The client sends its event log to the server.
@@ -109,7 +113,7 @@ pub fn Board.step(mut b: Board, events: [PlayerEvent]) -> Vec<Effect>
 
 Throwaway trials on 2026-12-29 with Blood 0.0.26 on the user's Mac:
 
-- A tiny game core passed its tests natively and compiled for WebAssembly up to the final link. The link needs `wasm-ld`, which is not installed. **Not proven yet:** the module running in a browser.
+- A tiny game core passed its tests natively and compiled for WebAssembly up to the final link. The link needs `wasm-ld`. Cycle 1 then proved the real core in Chromium against the native server.
 - A Blood WebSocket server passed 2,000 messages between two Node clients, in order, on one machine. This shows it works; it says nothing about internet delay.
 
 Useful for Cycle 1:
@@ -137,20 +141,21 @@ A cycle's own proof boxes come on top of these. Copy the results into `docs/evid
 Story: I create a room, send the link, my friend opens it, and we each see the other's pieces fall and move.
 
 - [x] Install `wasm-ld` with `brew install lld` (23.1.8)
-- [ ] **Go or no-go:** the core runs in a real browser and gives the same hash as the native build. If it cannot, stop and talk to the user
-- [ ] Set up the project: git, Blood workspace pinned to 0.0.26, Playwright, and one command each to run, test and prove
-- [ ] Core: a piece spawns, falls, moves within the walls, hard drops and locks
-- [ ] Core: the same seed and log always give the same board hash
-- [ ] Protocol: malformed messages are rejected and do not crash the server
-- [ ] Server: create a room, join it, refuse a third player, handle an unknown room
-- [ ] Server: replay each player's log and relay it to the other player
-- [ ] Client: create-room page with a copy-link button, waiting screen, countdown
-- [ ] Client: two boards; mine follows the keyboard, the other follows my friend
+- [x] **Go or no-go:** the core runs in a real browser and gives the same hash as the native build. If it cannot, stop and talk to the user
+- [x] Set up the project: git, Blood workspace pinned to 0.0.26, Playwright, and one command each to run, test and prove
+- [x] Core: a piece spawns, falls, moves within the walls, hard drops and locks
+- [x] Core: the same seed and log always give the same board hash
+- [x] Protocol: malformed messages are rejected and do not crash the server
+- [x] Server: create a room, join it, refuse a third player, handle an unknown room
+- [x] Server: replay each player's log and relay it to the other player
+- [x] Client: create-room page with a copy-link button, waiting screen, countdown
+- [x] Client: two boards; mine follows the keyboard, the other follows my friend
 
 Proof:
-- [ ] All shared proof items
-- [ ] Two browsers join by link, and a move in each appears in the other
-- [ ] A third browser sees "room is full"
+- [x] All shared proof items except the user check
+- [ ] The user plays it and agrees
+- [x] Two browsers join by link, and a move in each appears in the other
+- [x] A third browser sees "room is full"
 
 ## Cycle 2. Play the full falling-block game
 
@@ -285,3 +290,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Studied the video through stills and a one-frame-per-second preview, without sound or full motion. Agreed the main decisions. Wrote this plan. No code yet.
 - 2026-12-29: The user chose Blood instead of TypeScript. Tried the risky parts, then rewrote the design. The game rules and cycles are unchanged. Next: approval, then the go or no-go check in Cycle 1.
 - 2026-12-29: Plan approved. The user corrected two rules (bomb clears feed combos, separate piece sequences) and sent V2, which gave measured attack values. Installed lld; Homebrew also upgraded llvm to 23.1.8 and z3 to 5.5.0.
+- 2026-12-29: Built and proved Cycle 1; see `docs/evidence/cycle-1/README.md`. Playwright is pinned to 1.66.0 because its browser was already on the Mac. Next: the user plays it, then Cycle 2.

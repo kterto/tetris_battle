@@ -100,3 +100,14 @@ test("closing the tab tells the friend", async ({ visit }) => {
   await bob.close();
   await expect(ada.getByRole("status")).toHaveText("Your friend left the game.");
 });
+
+test("the copy button copies the room link", async ({ visit }) => {
+  const page = await visit();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Create a room" }).click();
+  await expect(page.getByLabel("Room link")).toHaveValue(/#[A-Z2-9]{6}$/);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(await page.getByLabel("Room link").inputValue());
+});
