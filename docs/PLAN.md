@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 8, then merges `cycle-8`. It is the last cycle that needs building. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
+**Next action:** the user and the friend play a match from two networks at https://blocks-battle.duckdns.org. Record their comments. After that everything planned is done; see "Later" for ideas.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
@@ -15,9 +15,9 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 3 | Attack the friend and score KOs | done |
 | 4 | Win a game, play again, and count the games won | done |
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
-| 6 | Play a friend over the internet | merged, waiting for the user to deploy |
+| 6 | Play a friend over the internet | online, waiting for the match with the friend |
 | 7 | Use T-spins and back-to-backs | done |
-| 8 | Survive a refresh or a dropped connection | waiting for the user to play it |
+| 8 | Survive a refresh or a dropped connection | merged |
 
 ## How to work on this plan
 
@@ -322,7 +322,7 @@ Story: I send my friend a real link and we play from different homes.
 
 ### Design
 
-- **Where it runs, chosen by the user:** the game server on one of their always-free Oracle machines (Ampere, ARM) managed with Coolify; the page on Netlify.
+- **Where it runs, chosen by the user:** the game server on one of their always-free Oracle machines (Ampere, ARM) managed with Coolify; the page on Netlify. At deploy time they dropped Netlify: the server serves the page too, so one address is enough.
 - **The page can live apart from the server.** `make site SERVER=https://...` writes the finished page to `build/site`, with the server's address in it and a `_headers` file whose security policy allows only that server. With no address the page talks to the server it came from, so `make run` works as before, and the server alone is still a complete game.
 - **One container, built by Coolify from the repository.** The first stage downloads the pinned Blood for Linux, checks its checksum, and builds. The second holds only the server and the page. It runs without root.
 - **Health:** `GET /health` answers `ok`. Docker restarts the server if it exits. A restart ends the games in progress.
@@ -354,7 +354,7 @@ Story: I send my friend a real link and we play from different homes.
    - [x] Container for ARM Linux, with a health check
    - [x] `docs/DEPLOY.md`, steps for Coolify and Netlify
 3. Deploy
-   - [ ] **Stop. The user picks the server's address and deploys, or approves each deploy step**
+   - [x] **Stop. The user picks the server's address and deploys, or approves each deploy step.** Online at https://blocks-battle.duckdns.org since 2026-12-30
 
 ### Proof
 
@@ -362,7 +362,7 @@ Story: I send my friend a real link and we play from different homes.
 - [x] The browser tests pass against the Linux container
 - [x] The browser tests pass with page and server on different addresses, under the security policy Netlify will send
 - [x] Hostile connections cannot stop the server or grow its memory without end
-- [ ] The two-browser test passes against the public address
+- [x] The two-browser test passes against the public address: 17 tests that work with random pieces
 - [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
 
 ## Cycle 7. Skill moves
@@ -428,7 +428,7 @@ Story: if one of us refreshes or drops, the match waits and carries on.
 - [x] Cut the network for 10 seconds, then for more than 30
 - [x] A link holder without the token cannot take a seat
 - [x] Thousands of random drops and returns: both screens and the server always agree, and every game ends
-- [ ] The user plays it and agrees
+- [x] The user merged it
 
 ## Later, not in v1
 
@@ -470,3 +470,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Built Cycle 6 up to the deploy on `cycle-6`; see `docs/evidence/cycle-6/README.md`. Next: the user picks the server's name and deploys.
 - 2026-12-30: The user merged Cycle 6 and asked to go on before deploying. Designed, built and proved Cycle 7 on `cycle-7`; see `docs/evidence/cycle-7/README.md`. Next: the user plays it and judges the attack values. The deploy is still open.
 - 2026-12-30: The user merged Cycle 7. Designed, built and proved Cycle 8 on `cycle-8`; see `docs/evidence/cycle-8/README.md`. The rooms are now their own package. Next: the user plays it, then the merge and the deploy.
+- 2026-12-30: The user merged Cycle 8 and deployed the game with Coolify and a free DuckDNS name, without Netlify. The browser tests pass against it. Next: the match with the friend.
