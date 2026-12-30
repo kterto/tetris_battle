@@ -24,7 +24,7 @@ priv struct Page {
 }
 
 priv struct World {
-    lobby: server.Lobby
+    lobby: rooms.Lobby
     pages: Vec<Page>
     now_ms: u64
     next_conn: u64
@@ -45,8 +45,8 @@ priv fn Page.new(conn: u64) -> Page {
     Page { session: client.Session.new(), conn, alive: true, died_ms: 0, retry_ms: 0, trying: false, to_server: [], to_page: [] }
 }
 
-priv fn World.fresh(mut w: World) -> server.Fresh {
-    server.Fresh { now_ms: w.now_ms, code: 5, first: roll(mut w.seed, 1_000_000), second: roll(mut w.seed, 1_000_000), token: roll(mut w.seed, 1 << 31) }
+priv fn World.fresh(mut w: World) -> rooms.Fresh {
+    rooms.Fresh { now_ms: w.now_ms, code: 5, first: roll(mut w.seed, 1_000_000), second: roll(mut w.seed, 1_000_000), token: roll(mut w.seed, 1 << 31) }
 }
 
 priv fn World.send(mut w: World, who: u64, m: protocol.FromClient) {
@@ -54,7 +54,7 @@ priv fn World.send(mut w: World, who: u64, m: protocol.FromClient) {
 }
 
 /// Letters to connections that are dead or gone are lost.
-priv fn World.post(mut w: World, letters: [server.Letter]) {
+priv fn World.post(mut w: World, letters: [rooms.Letter]) {
     for letter in letters {
         for who in 0..w.pages.len() {
             if w.pages[who].conn == letter.to && w.pages[who].alive {
@@ -121,7 +121,7 @@ priv fn World.step(mut w: World) {
 }
 
 priv fn seat_both(seed: u64, ticks: u32) -> World {
-    let w = World { lobby: server.Lobby.new(ticks), pages: [Page.new(1), Page.new(2)], now_ms: 0, next_conn: 2, swept_ms: 0, seed }
+    let w = World { lobby: rooms.Lobby.new(ticks), pages: [Page.new(1), Page.new(2)], now_ms: 0, next_conn: 2, swept_ms: 0, seed }
     w.send(0, .Create)
     for _ in 0..12u64 { w.step() }
     w.send(1, .Join(w.pages[0].session.code.clone()))

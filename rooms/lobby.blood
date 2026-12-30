@@ -1,5 +1,5 @@
 /// Rooms, with no sockets: connection numbers and messages in, messages out.
-namespace server
+namespace rooms
 
 /// The time and some unpredictable numbers for one call, drawn by the caller.
 @derive(Copy)
@@ -111,6 +111,8 @@ pub struct Lobby {
 }
 
 pub fn Lobby.new(game_ticks: u32 = core.GAME_TICKS) -> Lobby { Lobby { rooms: Map.new(), seated: Map.new(), game_ticks } }
+
+pub fn Lobby.is_seated(l: Lobby, who: u64) -> bool { l.seated.contains(who) }
 
 pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<Letter> {
     let .Some(message) = (try protocol.FromClient.decode(bytes)).ok() else { return refuse(from, .BadMessage) }

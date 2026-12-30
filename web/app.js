@@ -4,12 +4,13 @@ import { closeRows, flyLines, paintBoard, paintMeter, paintMoving, paintPieces, 
 import { sound } from "./sound.js";
 import { isOpen, openSettings } from "./dialog.js";
 
-const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
+const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover", "cut", "paused"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
-  "The game stopped because one player was out of contact for 10 seconds.",
-  "The server is full. Please try again in a few minutes.", "This room closed because nobody played in it for half an hour."];
+  "",
+  "The server is full. Please try again in a few minutes.", "This room closed because nobody played in it for half an hour.",
+  "This game is open in another tab."];
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 235, MATCH = 452, VIEW = 462, BUFFER = 4096;
+const CODE = 12, OURS = 18, THEIRS = 235, MATCH = 452, VIEW = 463, BUFFER = 4096;
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CLEAR = 16, CELLS = 17;
 // What the clear adds to its number of rows.
 const SPIN = 8, AGAIN = 16, PERFECT = 32;
@@ -17,7 +18,7 @@ const SPIN = 8, AGAIN = 16, PERFECT = 32;
 const CLEARED = 16, CUES = [[1, "moved"], [2, "turned"], [4, "held"], [8, "landed"], [32, "sent"], [64, "hit"], [128, "knocked"], [256, "scored"]];
 
 // Inside the match part of the view.
-const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
+const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9, AWAY = 10;
 const LAST_SECONDS = 10, GO_TICKS = 45;
 
 const SERVER = document.querySelector("meta[name=game-server]").content || location.origin;
@@ -30,33 +31,83 @@ let session = wasm.client_new();
 const buffer = wasm.blood_alloc(BUFFER, 16) >>> 0;
 const bytes = (n) => new Uint8Array(wasm.memory.buffer, buffer, n);
 
+/** The server speaks every second. After this much silence the connection counts as dead. */
+const SILENT_MS = 6000, RETRY_MS = 1000;
+
 let socket;
-let lost = false;
+/** Between the start page and going back to it. */
+let inRoom = false;
+/** The message that takes our seat back. A refreshed page finds it in this tab's storage. */
+let ticket;
+/** A connection made to take the seat back has not got it yet. */
+let returning = false;
+let heardAt = 0, retryAt = 0;
 /** What the last frame showed. */
 let before;
 
+function hangUp() {
+  if (!socket) return;
+  socket.onopen = socket.onmessage = socket.onclose = null;
+  socket.close();
+  socket = undefined;
+}
+
 function connect(firstMessage) {
-  $("lobby").hidden = true;
-  $("status").textContent = "Connecting…";
-  lost = false;
+  hangUp();
+  inRoom = true;
+  heardAt = performance.now();
   socket = new WebSocket(`${SERVER.replace("http", "ws")}/play`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(firstMessage);
   socket.onmessage = ({ data }) => {
+    heardAt = performance.now();
     bytes(data.byteLength).set(new Uint8Array(data));
     wasm.client_receive(session, buffer, data.byteLength);
+    if (!ticket) keepTicket();
   };
-  socket.onclose = () => { lost = true; };
+  socket.onclose = dropped;
+}
+
+/** Connects for a player who was not in a room. */
+function enter(firstMessage) {
+  $("lobby").hidden = true;
+  $("status").textContent = "Connecting…";
+  connect(firstMessage);
+}
+
+/** The boards stand still until we are back. */
+function dropped() {
+  hangUp();
+  wasm.client_cut(session);
+  returning = false;
+  retryAt = performance.now() + RETRY_MS;
+}
+
+const SEAT = "seat";
+
+function keepTicket() {
+  const n = wasm.client_ticket(session, buffer, BUFFER);
+  if (!n) return;
+  ticket = bytes(n).slice();
+  wasm.client_view(session, buffer, BUFFER);
+  try { sessionStorage.setItem(SEAT, JSON.stringify({ code: codeIn(bytes(VIEW)), ticket: [...ticket] })); } catch { /* Then a refresh cannot come back. */ }
+}
+
+/** The ticket for this room that an earlier page in this tab left behind. */
+function ticketFor(code) {
+  try {
+    const seat = JSON.parse(sessionStorage.getItem(SEAT));
+    return seat?.code === code ? new Uint8Array(seat.ticket) : undefined;
+  } catch { return undefined; }
 }
 
 /** Leaves any room and shows the start page, with the reason if there is one. */
 function backToStart(reason = "") {
-  if (socket) {
-    socket.onopen = socket.onmessage = socket.onclose = null;
-    socket.close();
-  }
-  socket = before = undefined;
-  lost = false;
+  if (socket?.readyState === WebSocket.OPEN) socket.send(bytes(wasm.client_leave(buffer, BUFFER)).slice());
+  hangUp();
+  before = ticket = undefined;
+  inRoom = returning = false;
+  try { sessionStorage.removeItem(SEAT); } catch { /* Nothing was kept. */ }
   session = wasm.client_new();
   wasm.client_repeat(session, settings.delay, settings.every);
   history.replaceState(null, "", "/");
@@ -75,12 +126,12 @@ function join(code) {
     $("status").textContent = "A room code has 6 letters and numbers.";
     return;
   }
-  connect(new Uint8Array(wasm.memory.buffer, out, n).slice());
+  enter(new Uint8Array(wasm.memory.buffer, out, n).slice());
 }
 
 function flush() {
   for (let n; (n = wasm.client_out(session, buffer, BUFFER)); ) {
-    if (socket.readyState === WebSocket.OPEN) socket.send(bytes(n).slice());
+    if (socket?.readyState === WebSocket.OPEN) socket.send(bytes(n).slice());
   }
 }
 
@@ -93,6 +144,7 @@ function paintSide(view, at, side, nextCount) {
   write(`${side}-sent`, sentBy(view, at));
 }
 
+const codeIn = (view) => new TextDecoder().decode(view.slice(CODE, OURS)).trim();
 const sentBy = (view, at) => view[at + SENT] + 256 * view[at + SENT + 1];
 
 /** Shows and sounds what happened since the last frame. */
@@ -103,10 +155,12 @@ function react(phase, view) {
   const cues = wasm.client_cues(session);
   if (phase === "countdown" && before.count !== was?.count) sound("count");
   if (phase === "playing" && was?.phase === "countdown") sound("go");
-  if (phase === "gameover" && was?.phase !== "gameover") sound(["", "won", "lost", "tied"][match[RESULT]]);
+  if (phase === "gameover" && was && was.phase !== "gameover") sound(["", "won", "lost", "tied"][match[RESULT]]);
   if (phase === "playing" && before.seconds !== was?.seconds && before.seconds > 0 && before.seconds <= LAST_SECONDS) sound("hurry");
   // Boards of different games have nothing to compare.
   if (was?.game !== before.game || (phase !== "playing" && phase !== "gameover")) return;
+  // After a return, they show everything we missed at once.
+  if (was.phase === "cut" || was.phase === "paused") return;
   for (const [cue, name] of CUES) if (cues & cue) sound(name);
   const rows = (at) => new DataView(view.buffer).getUint32(at + GONE, true);
   if (cues & CLEARED) sound(`cleared${Math.min(4, rows(OURS).toString(2).replaceAll("0", "").length)}`);
@@ -154,12 +208,16 @@ function playingStatus(view) {
 function bannerText(phase, view, match, ourTick) {
   if (phase === "countdown") return [String(view[2]), `Game ${match[GAME]}`];
   if (phase === "playing" && ourTick < GO_TICKS) return ["GO!", ""];
+  if (phase === "cut") return ["Connection lost", "Trying to get back…"];
+  if (phase === "paused") return ["Paused", `Your friend lost the connection.${view[2] ? `\nThey have ${view[2]} seconds to come back.` : ""}`];
   if (phase !== "gameover") return;
-  const reason = ["Same KOs and same lines. Nobody scores.", "5 KOs!", "More KOs", "Same KOs, more lines sent"][match[REASON]];
+  const absent = match[RESULT] === 1 ? "Your friend was away for too long" : "You were away for too long";
+  const reason = ["Same KOs and same lines. Nobody scores.", "5 KOs!", "More KOs", "Same KOs, more lines sent", absent][match[REASON]];
   const score = `KOs ${view[OURS + KOS]} to ${view[THEIRS + KOS]}, lines sent ${sentBy(view, OURS)} to ${sentBy(view, THEIRS)}`;
   const headline = ["", "You win!", "You lose", "It's a tie"][match[RESULT]];
   const rematch = ["", "\nWaiting for your friend to accept…", "\nYour friend wants to play again!", ""][match[REMATCH]];
-  return [headline, `${reason}\n${score}${rematch}`];
+  const away = match[AWAY] ? "\nYour friend is not connected." : "";
+  return [headline, `${reason}\n${score}${away || rematch}`];
 }
 
 function paintMatch(phase, view, ourTick) {
@@ -185,8 +243,8 @@ function show() {
   const numbers = new DataView(view.buffer);
   const phase = PHASES[view[0]];
   if (phase === "refused") return backToStart(REFUSALS[view[1]]);
-  const code = new TextDecoder().decode(view.subarray(CODE, OURS)).trim();
-  const started = phase === "countdown" || phase === "playing" || phase === "gameover" || phase === "left";
+  const code = codeIn(view);
+  const started = ["countdown", "playing", "gameover", "left", "paused"].includes(phase) || (phase === "cut" && view[MATCH + GAME] > 0);
   if (code && location.hash !== `#${code}`) history.replaceState(null, "", `#${code}`);
   $("invite").hidden = phase !== "waiting";
   $("game").hidden = !started;
@@ -207,9 +265,12 @@ function show() {
     playing: playingStatus(view),
     gameover: banner?.[0],
     left: "Your friend left the game.",
+    cut: "The connection was lost. Trying to get back…",
+    paused: "Your friend lost the connection.",
   }[phase];
-  $("again").hidden = !lost && phase !== "left";
-  if (lost && phase !== "left") $("status").textContent = "The connection was lost.";
+  const lost = !socket && !ticket;
+  $("again").hidden = !(lost || ["left", "cut", "paused"].includes(phase) || (phase === "gameover" && view[MATCH + AWAY]));
+  if (lost) $("status").textContent = "The connection was lost.";
   else if (status !== undefined && $("status").textContent !== status) $("status").textContent = status;
   Object.assign(document.body.dataset, {
     phase, broken: view[3], ourTick, theirTick: numbers.getUint32(8, true),
@@ -219,8 +280,17 @@ function show() {
 let last = performance.now();
 function advance() {
   const now = performance.now();
-  if (socket && !lost) {
-    wasm.client_run(session, Math.round((now - last) * 1000));
+  if (inRoom) {
+    // A long gap between two calls means the computer slept.
+    if (socket && now - Math.min(heardAt, last) > SILENT_MS) dropped();
+    wasm.client_view(session, buffer, BUFFER);
+    const cut = PHASES[bytes(1)[0]] === "cut";
+    if (!cut) returning = false;
+    if (ticket && now >= retryAt && (!socket || (cut && !returning))) {
+      returning = true;
+      connect(ticket);
+    }
+    if (socket) wasm.client_run(session, Math.round((now - last) * 1000));
     flush();
   }
   last = now;
@@ -228,7 +298,7 @@ function advance() {
 
 function frame() {
   advance();
-  if (socket) show();
+  if (inRoom) show();
   paintMoving();
   requestAnimationFrame(frame);
 }
@@ -256,7 +326,7 @@ onSettings(() => {
 });
 $("create").onclick = () => {
   const n = wasm.client_create(buffer, BUFFER);
-  connect(bytes(n).slice());
+  enter(bytes(n).slice());
 };
 $("join").onsubmit = (e) => {
   e.preventDefault();
@@ -276,6 +346,10 @@ addEventListener("hashchange", () => {
 });
 $("status").textContent = "";
 for (const id of ["create", "enter"]) $(id).disabled = false;
-if (location.hash) join(location.hash.slice(1));
+if (location.hash) {
+  ticket = ticketFor(location.hash.slice(1));
+  if (ticket) enter(ticket);
+  else join(location.hash.slice(1));
+}
 requestAnimationFrame(frame);
 new Worker("/ticker.js").onmessage = advance;

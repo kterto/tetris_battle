@@ -1,4 +1,4 @@
-namespace server
+namespace rooms
 
 /// One room with a short game, and an honest copy of both boards.
 priv struct Table {

@@ -1,4 +1,4 @@
-/// Rooms and match state, and the web server that carries them.
+/// The web server that carries the rooms.
 Package {
     name: "server"
     entry: "server.main"
@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "core", caps: [] }
         Dep { name: "protocol", caps: [] }
+        Dep { name: "rooms", caps: [] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

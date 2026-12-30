@@ -1,4 +1,4 @@
-namespace server
+namespace rooms
 
 priv fn fresh(n: u64) -> Fresh { Fresh { now_ms: 0, code: n, first: 11, second: 22, token: 9 } }
 

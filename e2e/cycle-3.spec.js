@@ -97,17 +97,14 @@ test("a KO shows on both screens, counts once, and the friend plays on", async (
 });
 
 const ATTACKED = 6, PLAYED = 3;
-const LATE = "The game stopped because one player was out of contact for 10 seconds.";
 const shrink = (message) => {
   const changed = Buffer.from(message);
   if (changed[0] === ATTACKED) changed.writeUInt16LE(1, 1);
   return changed;
 };
-let silent = false;
 const cheats = [
-  { name: "hides an attack", tamper: { toPage: (m) => (m[0] === ATTACKED ? null : m) }, ends: LATE },
+  { name: "hides an attack", tamper: { toPage: (m) => (m[0] === ATTACKED ? null : m) }, ends: "Your friend left the game." },
   { name: "shrinks an attack", tamper: { toPage: shrink }, ends: "Your friend left the game." },
-  { name: "goes silent when attacked", tamper: { toPage: (m) => { silent ||= m[0] === ATTACKED; return m; }, toServer: (m) => (silent && m[0] === PLAYED ? null : m) }, ends: LATE },
 ];
 for (const { name, tamper, ends } of cheats) {
   test(`a tampered client that ${name} is stopped by the server`, async ({ visit }) => {
@@ -118,6 +115,19 @@ for (const { name, tamper, ends } of cheats) {
     await expect(bob.getByRole("button", { name: "Create a room" })).toBeVisible();
   });
 }
+
+test("a tampered client that goes silent when attacked, and always comes back, loses", async ({ visit }) => {
+  test.setTimeout(90_000);
+  let silent = false;
+  const { ada } = await bothPlaying(visit, {
+    toPage: (m) => { silent ||= m[0] === ATTACKED; return m; },
+    toServer: (m) => (silent && m[0] === PLAYED ? null : m),
+  });
+  await play(ada, ADA_FOUR);
+  await expect(body(ada)).toHaveAttribute("data-phase", "gameover", { timeout: 60_000 });
+  await expect(ada.locator("#headline")).toHaveText("You win!");
+  await expect(ada.locator("#detail")).toContainText("Your friend was away for too long");
+});
 
 test("an honest game survives a 5-second stall in the middle of an attack", async ({ visit }) => {
   const { ada, bob } = await bothPlaying(visit);

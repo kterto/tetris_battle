@@ -1,5 +1,5 @@
 /// Losing contact, waiting, and coming back.
-namespace server
+namespace rooms
 
 priv const HERE: u64 = 1
 priv const FRIEND: u64 = 2
@@ -318,4 +318,54 @@ test "a refreshed player far behind is not thrown out again" {
         let _ = say(mut l, second * 1_000, FRIEND, .Played(log_to(mut theirs, 600 + ticks, [])))
         assert l.sweep(second * 1_000).len() == 0
     }
+}
+
+test "any mix of messages, drops and waiting leaves every room in order" {
+    let r: u64 = 12345
+    let kinds: u64 = 0
+    for _ in 0..60u64 {
+        let l = Lobby.new(600)
+        let code = "FAAAAA"
+        let now: u64 = 0
+        for step in 0..500u64 {
+            now += scatter(mut r) % (if scatter(mut r) % 20 == 0 { 40_000 } else { 400 })
+            let who = scatter(mut r) % 5 + 1
+            let m: protocol.FromClient = match scatter(mut r) % 10 {
+                0 => .Create
+                1 | 2 => .Join(code.clone())
+                3 | 4 | 5 => .Return { code: code.clone(), token: scatter(mut r) % 4 }
+                6 => if scatter(mut r) % 4 == 0 { .Leave } else { .Rematch }
+                7 => .Rematch
+                _ => {
+                    // Sometimes an honest report of nothing, sometimes nonsense.
+                    let upto = (scatter(mut r) % 620).to_u32()
+                    let b = core.Board.new(11)
+                    for _ in 0..upto { b.advance() }
+                    .Played(protocol.Log { game: (scatter(mut r) % 3).to_u8(), upto, hash: b.hash(), events: [] })
+                }
+            }
+            let out = match scatter(mut r) % 8 {
+                0 => l.lose(who, now)
+                1 => l.sweep(now)
+                _ => l.receive(who, m.encode(), Fresh { now_ms: now, code: 5, first: 11, second: 11, token: step % 4 })
+            }
+            for x in out {
+                assert protocol.FromServer.decode(x.message.encode())? == x.message
+                if x.message is .Restored(_) { kinds |= 1 }
+                if x.message is .GameOver { forfeit: true, .. } { kinds |= 2 }
+                if x.message is .PeerHere { kinds |= 4 }
+            }
+            // Whoever is seated has exactly one seat, and every seat's player is seated.
+            let seats: u64 = 0
+            for c in l.rooms.keys_view() {
+                let .Some(room) = l.rooms.get_view(c) else { continue }
+                for p in room.players { if p.conn is .Some(conn) {
+                    seats += 1
+                    assert l.is_seated(conn)
+                } }
+            }
+            assert seats == l.seated.len()
+        }
+    }
+    assert kinds == 7
 }

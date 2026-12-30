@@ -65,7 +65,7 @@ figcaption strong { font-size: 20px; font-weight: 600; }
 #again { display: block; margin: 8px auto; }
 #keys { text-align: center; color: var(--soft); font-size: 14px; }
 /* The banner already says it. Screen readers still hear the status. */
-[data-phase="countdown"] #status, [data-phase="gameover"] #status { color: transparent; }
+[data-phase="countdown"] #status, [data-phase="gameover"] #status, [data-phase="paused"] #status, [data-phase="cut"] #game:not([hidden]) ~ #status { color: transparent; }
 
 dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px 24px 0; border: 1px solid var(--soft); border-radius: 6px; color: var(--ink); background: var(--page); }
 dialog::backdrop { background: rgb(0 0 0 / 40%); }

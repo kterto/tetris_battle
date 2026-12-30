@@ -188,9 +188,9 @@ pub fn FromServer.encode(m: FromServer) -> std.bytes.Bytes {
         }
         .Restored(marks) => {
             out.push_byte(13)
-            for m in marks {
-                out.push_u32_le(m.upto)
-                out.push_u64_le(m.hash)
+            for mark in marks {
+                out.push_u32_le(mark.upto)
+                out.push_u64_le(mark.hash)
             }
         }
         .Beat => out.push_byte(14)
