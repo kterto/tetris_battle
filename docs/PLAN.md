@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** build Cycle 7 on `cycle-7`. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
+**Next action:** the user plays Cycle 7 and says whether the attack values feel right, then merges `cycle-7`. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
@@ -16,7 +16,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 4 | Win a game, play again, and count the games won | done |
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
 | 6 | Play a friend over the internet | merged, waiting for the user to deploy |
-| 7 | Use T-spins and back-to-backs | in progress |
+| 7 | Use T-spins and back-to-backs | waiting for the user to play it |
 | 8 | Survive a refresh or a dropped connection | not started |
 
 ## How to work on this plan
@@ -379,14 +379,14 @@ Story: T-spins and back-to-backs hit harder, and the game names them.
 
 ### Work, in order
 
-- [ ] Core: T-spin detection, including kicks and cases that must not count
-- [ ] Core: back-to-back and perfect clear, with their resets
-- [ ] Client: labels for each move on both screens
+- [x] Core: T-spin detection, including kicks and cases that must not count
+- [x] Core: back-to-back and perfect clear, with their resets
+- [x] Client: labels for each move on both screens
 
 ### Proof
 
-- [ ] All shared proof items
-- [ ] A scripted T-spin double, the move in the reference video, sends 4 lines
+- [x] All shared proof items except the user check
+- [x] A scripted T-spin double, the move in the reference video, sends 4 lines
 - [ ] The user confirms the attack values feel right, or changes them
 
 ## Cycle 8. Survive a bad connection
@@ -443,3 +443,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user could not start a game: a reloaded page with an old room code was a dead end. Fixed on `cycle-5`, together with the same dead end after a game stops. Next: the user confirms, then the merge.
 - 2026-12-29: The user merged Cycle 5. They chose Coolify on their Oracle ARM machine for the server and Netlify for the page. Designed Cycle 6.
 - 2026-12-29: Built Cycle 6 up to the deploy on `cycle-6`; see `docs/evidence/cycle-6/README.md`. Next: the user picks the server's name and deploys.
+- 2026-12-30: The user merged Cycle 6 and asked to go on before deploying. Designed, built and proved Cycle 7 on `cycle-7`; see `docs/evidence/cycle-7/README.md`. Next: the user plays it and judges the attack values. The deploy is still open.
