@@ -109,10 +109,10 @@ test "a player who has finished is never too far behind" {
     let _ = t.lobby.lose(1, 13_000)
     let back = t.lobby.receive(1, protocol.FromClient.Return { code: "FAAAAA", token: 9 }.encode(), Fresh { now_ms: 14_000, code: 5, first: 33, second: 44, token: 9 })
     assert back.len() > 0
-    // The friend has nine and a half seconds left to play.
-    for second in 18..=26u64 {
+    // The friend has nine and a half seconds left to play, and is five seconds late with it.
+    for second in 23..=31u64 {
         t.now_ms = second * 1_000
-        let _ = step(mut t, 0, 30 + ((second - 17) * 60).to_u32(), [])
+        let _ = step(mut t, 0, 30 + ((second - 22) * 60).to_u32(), [])
         assert t.lobby.sweep(t.now_ms + 100).len() == 0
     }
 }

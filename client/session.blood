@@ -243,7 +243,6 @@ priv fn Session.restore(mut s: Session, r: Restoring, marks: [protocol.Mark; 2])
 
 /// Our connection is gone. Everything stands still until the server has let us back in.
 pub fn Session.cut(mut s: Session) {
-    s.restoring = .None
     match s.phase { .Idle | .Refused(_) | .PeerLeft => (), _ => s.phase = .Cut }
 }
 

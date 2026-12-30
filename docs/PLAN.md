@@ -95,8 +95,10 @@ A browser gives WebAssembly no direct access to the page, so a thin JavaScript f
 |---|---|---|
 | `core/` | Blood | Pure game rules. No capabilities: no clock, network or randomness from outside |
 | `protocol/` | Blood | Message encoding, and validation of everything received |
-| `server/` | Blood | Rooms, match state, relaying, serving the page |
+| `rooms/` | Blood | Rooms, match state, pauses, results and relaying. Pure, like the core |
+| `server/` | Blood | Sockets, limits per connection, serving the page |
 | `client/` | Blood to WebAssembly | Input handling, both boards, the list of things to draw |
+| `trial/` | Blood | Tests only: the real rooms and two real pages over a simulated bad network |
 | `web/` | HTML, JavaScript | Canvas, keyboard, sound and WebSocket glue only |
 | `e2e/` | JavaScript | Two-browser tests with Playwright. Test tool only, never shipped |
 
@@ -116,7 +118,7 @@ pub fn Board.hash(b: Board) -> u64
 - The server replays each log with the same `core` code. It alone decides attacks, KOs, the clock and results.
 - For an incoming attack, the client logs the tick at which it received it. Server and client therefore apply it at the same tick, and no rollback is needed.
 - The friend's client replays your log to draw your board.
-- The match is a state machine: `waiting -> countdown -> playing -> gameOver -> countdown`, plus `paused` in Cycle 8.
+- The match is a state machine: `waiting -> countdown -> playing -> gameOver -> countdown`. While a player is away, `playing` stands still.
 - Rooms live in memory in one server process. No database or accounts.
 
 ### Checked before choosing this design
@@ -410,14 +412,14 @@ Story: if one of us refreshes or drops, the match waits and carries on.
 ### Work, in order
 
 1. The seat waits
-   - [ ] Protocol: ticket, away, here, restore, leave and beat; bad ones are rejected
-   - [ ] Server: a private token gives a returning player their seat back
-   - [ ] Server: pause both boards and the clock on a drop; forfeit after 30 seconds away
-   - [ ] Server: send a returning player both logs, and the attacks still owed
+   - [x] Protocol: ticket, away, here, restore, leave and beat; bad ones are rejected
+   - [x] Server: a private token gives a returning player their seat back
+   - [x] Server: pause both boards and the clock on a drop; forfeit after 30 seconds away
+   - [x] Server: send a returning player both logs, and the attacks still owed
 2. The page comes back
-   - [ ] Client: rebuild the boards, and add what the server had missed
-   - [ ] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
-   - [ ] Client: a background tab plays on, and a sleeping computer reconnects
+   - [x] Client: rebuild the boards, and add what the server had missed
+   - [x] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
+   - [x] Client: a background tab plays on, and a sleeping computer reconnects
 
 ### Proof
 

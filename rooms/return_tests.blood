@@ -142,6 +142,17 @@ test "the game goes on from the same ticks after a countdown" {
     assert l.sweep(46_200).len() > 0
 }
 
+test "an attack sent before a pause is not overdue after it" {
+    let (l, code) = game()
+    let ours = loaded(mut l, code, 0)
+    let _ = say(mut l, 4_000, HERE, .Played(log_to(mut ours, 60, [0])))
+    let _ = l.lose(FRIEND, 12_900)
+    let _ = say(mut l, 30_000, NEW, .Return { code, token: 102 })
+    // Three seconds of countdown, then ten to accept it.
+    for now in [31_000u64, 40_000, 42_900] { assert l.sweep(now).len() == 0 }
+    assert l.sweep(43_100).len() > 0
+}
+
 test "moves the friend made before hearing of the pause still count" {
     let (l, _) = game()
     let theirs = core.Board.new(22)
