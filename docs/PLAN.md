@@ -4,9 +4,9 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** continue Cycle 6 on branch `cycle-6`, in the order listed there.
+**Next action:** merge `cycle-6`, then the user puts the game online with `docs/DEPLOY.md` and gives the address. Then run the browser tests against it, and record the match with the friend.
 
-Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. Run `npm ci` once first.
+Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
 | Cycle | What a player can do afterwards | State |
 |---|---|---|
@@ -15,7 +15,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 3 | Attack the friend and score KOs | done |
 | 4 | Win a game, play again, and count the games won | done |
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
-| 6 | Play a friend over the internet | in progress |
+| 6 | Play a friend over the internet | ready to deploy, waiting for the user |
 | 7 | Use T-spins and back-to-backs | not started |
 | 8 | Survive a refresh or a dropped connection | not started |
 
@@ -342,23 +342,23 @@ Story: I send my friend a real link and we play from different homes.
 ### Work, in order
 
 1. Limits
-   - [ ] Server: most rooms, expiring rooms, and games where both went silent
-   - [ ] Server: message rate, most connections, slow requests, pings and dead connections
-   - [ ] Client: clear messages for "busy" and "expired"
+   - [x] Server: most rooms, expiring rooms, and games where both went silent
+   - [x] Server: message rate, most connections, slow requests, pings and dead connections
+   - [x] Client: clear messages for "busy" and "expired"
 2. Ready to deploy
-   - [ ] Server: `/health`
-   - [ ] Page and server on different addresses
-   - [ ] Container for ARM Linux, with a health check
-   - [ ] `docs/DEPLOY.md`, steps for Coolify and Netlify
+   - [x] Server: `/health`
+   - [x] Page and server on different addresses
+   - [x] Container for ARM Linux, with a health check
+   - [x] `docs/DEPLOY.md`, steps for Coolify and Netlify
 3. Deploy
    - [ ] **Stop. The user picks the server's address and deploys, or approves each deploy step**
 
 ### Proof
 
-- [ ] All shared proof items except the user check
-- [ ] The browser tests pass against the Linux container
-- [ ] The browser tests pass with page and server on different addresses, under the security policy Netlify will send
-- [ ] Hostile connections cannot stop the server or grow its memory without end
+- [x] All shared proof items except the user check
+- [x] The browser tests pass against the Linux container
+- [x] The browser tests pass with page and server on different addresses, under the security policy Netlify will send
+- [x] Hostile connections cannot stop the server or grow its memory without end
 - [ ] The two-browser test passes against the public address
 - [ ] The user and the friend finish a match from two networks. Record the measured delay and their comments
 
@@ -428,3 +428,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: Built and proved Cycle 5 on `cycle-5`; see `docs/evidence/cycle-5/README.md`. Next: the user plays it, then the merge.
 - 2026-12-29: The user could not start a game: a reloaded page with an old room code was a dead end. Fixed on `cycle-5`, together with the same dead end after a game stops. Next: the user confirms, then the merge.
 - 2026-12-29: The user merged Cycle 5. They chose Coolify on their Oracle ARM machine for the server and Netlify for the page. Designed Cycle 6.
+- 2026-12-29: Built Cycle 6 up to the deploy on `cycle-6`; see `docs/evidence/cycle-6/README.md`. Next: the user picks the server's name and deploys.
