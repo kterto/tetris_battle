@@ -140,6 +140,8 @@ priv fn report(mut b: core.Board, events: [core.PlayerEvent]) -> protocol.Log {
 priv fn loaded(mut l: Lobby, code: str, seat: u64) -> core.Board {
     let b = core.Board.new(if seat == 0 { 11 } else { 22 })
     for y in core.ROWS - 4..core.ROWS { for x in 0..core.COLS { if x != 5 { b.cells[(y * core.COLS + x).to_u64()] = 1 } } }
+    // One more square, so the clear is not a perfect one.
+    b.cells[(30 * core.COLS).to_u64()] = 1
     b.piece = core.Piece { kind: 1, turn: 1, x: 3, y: 19 }
     if l.rooms.remove(code) is .Some(room) {
         room.seats[seat].board = b.clone()
