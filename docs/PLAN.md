@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** finish Cycle 8 on `cycle-8`. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
+**Next action:** the user plays Cycle 8, then merges `cycle-8`. It is the last cycle that needs building. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
@@ -17,7 +17,7 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
 | 6 | Play a friend over the internet | merged, waiting for the user to deploy |
 | 7 | Use T-spins and back-to-backs | done |
-| 8 | Survive a refresh or a dropped connection | in progress |
+| 8 | Survive a refresh or a dropped connection | waiting for the user to play it |
 
 ## How to work on this plan
 
@@ -423,11 +423,11 @@ Story: if one of us refreshes or drops, the match waits and carries on.
 
 ### Proof
 
-- [ ] All shared proof items except the user check
-- [ ] Refresh during play: hashes before and after match
-- [ ] Cut the network for 10 seconds, then for more than 30
-- [ ] A link holder without the token cannot take a seat
-- [ ] Thousands of random drops and returns: both screens and the server always agree, and every game ends
+- [x] All shared proof items except the user check
+- [x] Refresh during play: hashes before and after match
+- [x] Cut the network for 10 seconds, then for more than 30
+- [x] A link holder without the token cannot take a seat
+- [x] Thousands of random drops and returns: both screens and the server always agree, and every game ends
 - [ ] The user plays it and agrees
 
 ## Later, not in v1
@@ -469,3 +469,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user merged Cycle 5. They chose Coolify on their Oracle ARM machine for the server and Netlify for the page. Designed Cycle 6.
 - 2026-12-29: Built Cycle 6 up to the deploy on `cycle-6`; see `docs/evidence/cycle-6/README.md`. Next: the user picks the server's name and deploys.
 - 2026-12-30: The user merged Cycle 6 and asked to go on before deploying. Designed, built and proved Cycle 7 on `cycle-7`; see `docs/evidence/cycle-7/README.md`. Next: the user plays it and judges the attack values. The deploy is still open.
+- 2026-12-30: The user merged Cycle 7. Designed, built and proved Cycle 8 on `cycle-8`; see `docs/evidence/cycle-8/README.md`. The rooms are now their own package. Next: the user plays it, then the merge and the deploy.
