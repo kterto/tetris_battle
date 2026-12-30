@@ -15,14 +15,16 @@ const buttons = Object.fromEntries(ACTIONS.map(({ name, label }) => {
   return [name, button];
 }));
 
+const RANGES = ["volume", "delay", "every", "next"];
 const ms = (ticks) => `${Math.round((ticks * 1000) / 60)} ms`;
 
 function show() {
   document.querySelector(`#themes [value="${settings.theme}"]`).checked = true;
   $("marks").checked = settings.marks;
-  for (const id of ["volume", "delay", "every"]) $(id).value = settings[id];
+  for (const id of RANGES) $(id).value = settings[id];
   $("delay-ms").textContent = ms(settings.delay);
   $("every-ms").textContent = ms(settings.every);
+  $("next-count").textContent = settings.next;
   for (const { name, label } of ACTIONS) {
     buttons[name].textContent = waiting === name ? "Press a key…" : keyNames(name);
     buttons[name].setAttribute("aria-label", `${label}: ${buttons[name].textContent}`);
@@ -44,7 +46,7 @@ addEventListener("keydown", (e) => {
 
 $("themes").onchange = (e) => change({ theme: e.target.value });
 $("marks").onchange = (e) => change({ marks: e.target.checked });
-for (const id of ["volume", "delay", "every"]) $(id).oninput = (e) => change({ [id]: Number(e.target.value) });
+for (const id of RANGES) $(id).oninput = (e) => change({ [id]: Number(e.target.value) });
 $("mute").onclick = () => change({ sound: !settings.sound });
 $("reset").onclick = () => { waiting = undefined; reset(); };
 $("close").onclick = () => dialog.close();

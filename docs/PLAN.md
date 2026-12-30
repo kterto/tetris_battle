@@ -44,7 +44,7 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Rule | Value | Source |
 |---|---|---|
 | Board | 10 wide, 20 visible rows, plus hidden rows above | V, hidden rows A |
-| Shown | Ghost piece, hold, 5 next pieces; only 1 next piece for the opponent | V |
+| Shown | Ghost piece, hold, 5 next pieces, or fewer if the player prefers; only 1 next piece for the opponent | V, U |
 | Start | Game number, then 3, 2, 1, GO | V |
 | Garbage row | 9 solid cells and 1 bomb. Every row picks its own random column, even within one attack | V |
 | Bomb | A piece that locks directly on top of a bomb removes that row. It counts as a cleared line: it starts or continues a combo, and the combo bonus sends garbage | U |
@@ -287,7 +287,7 @@ Story: it looks calm and polished, sounds alive, and each of us sets it up our o
 - **Effects:** cleared rows become bars that close; each line sent flies to the friend's meter; a KO dims the board and lights the count. With reduced motion, nothing flies or closes.
 - **Blood says what happened, the page shows it.** `Board` keeps how many pieces have locked and which visible rows the last one removed. `Session.cues` compares the boards with the last time it was asked and returns what changed, for the sounds. None of this is in the hash, because it follows from what already is.
 - **Sounds** are short synthesized tones made in the page, so there are no files to load. A mute button and a volume. Browsers allow sound only after a key or click.
-- **Settings** live in the browser's storage: theme, marks on pieces, sound, volume, keys, repeat delay and repeat speed. Anything unreadable falls back to the default. The game keeps running while they are open.
+- **Settings** live in the browser's storage: theme, marks on pieces, how many next pieces to show (1 to 5), sound, volume, keys, repeat delay and repeat speed. Anything unreadable falls back to the default. The game keeps running while they are open.
 - **Marks on pieces** are off by default, for players who confuse some of the colors.
 
 ### Work, in order
