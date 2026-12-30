@@ -19,7 +19,7 @@ priv struct Conn {
 priv struct Host {
     poll: std.sys.Poller
     conns: Map<i32, Conn>
-    lobby: Lobby
+    lobby: rooms.Lobby
     fixed: Option<u64>
     assets: Vec<Asset>
 }
@@ -71,7 +71,7 @@ priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, game_ticks: u32,
     let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(bits), port), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Net.set_nonblocking(listener, true)?
-    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: Lobby.new(game_ticks), fixed, assets }
+    let h = Host { poll: std.sys.Poll.open()?, conns: Map.new(), lobby: rooms.Lobby.new(game_ticks), fixed, assets }
     std.sys.Poll.register_fd(mut h.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     std.sys.Stdio.eprintln("http://localhost:$port")
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
@@ -93,12 +93,14 @@ priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, game_ticks: u32,
 
 priv fn clock_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-/// Ends what has taken too long, and pings players who have been quiet.
-priv fn Host.look_round(mut h: Host, now_ms: u64) needs { std.sys.Poll, std.sys.Net } {
+/// Ends what has taken too long, sends every seated player a beat, and pings players who have been quiet.
+priv fn Host.look_round(mut h: Host, now_ms: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
     let letters = h.lobby.sweep(now_ms)
     for fd in h.conns.keys_view().to_vec() {
         let .Some(c) = h.conns.remove(fd) else { continue }
-        let care = c.pulse.check(now_ms, c.stage, h.lobby.seated.contains(fd.to_u64()))
+        let seated = h.lobby.is_seated(fd.to_u64())
+        let care = c.pulse.check(now_ms, c.stage, seated)
+        if seated { http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_BINARY, protocol.FromServer.Beat.encode(), .None) }
         if care == .Ping { http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_PING, "", .None) }
         h.settle(fd, move c, care != .Drop, mut letters)
     }
@@ -123,14 +125,14 @@ priv fn Host.accept_all(mut h: Host, listener: std.os.Fd) needs { std.sys.Poll, 
 
 priv fn Host.on_ready(mut h: Host, fd: i32, writable: bool, error: bool) needs { std.sys.Poll, std.sys.Net, std.sys.Random, std.sys.Clock } {
     let .Some(c) = h.conns.remove(fd) else { return }
-    let letters: Vec<Letter> = []
+    let letters: Vec<rooms.Letter> = []
     let open = !error && (writable || c.fill(fd))
     if open { open = c.take(fd, mut h.lobby, h.fixed, h.assets, mut letters) }
     h.settle(fd, move c, open, mut letters)
     h.deliver(mut letters)
 }
 
-priv fn Host.deliver(mut h: Host, mut letters: Vec<Letter>) needs { std.sys.Poll, std.sys.Net } {
+priv fn Host.deliver(mut h: Host, mut letters: Vec<rooms.Letter>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
     // Settling a peer can add letters, so the end is checked every time.
     let i: u64 = 0
     while i < letters.len() {
@@ -144,7 +146,7 @@ priv fn Host.deliver(mut h: Host, mut letters: Vec<Letter>) needs { std.sys.Poll
 }
 
 /// Writes what it can, then keeps the connection or closes it.
-priv fn Host.settle(mut h: Host, fd: i32, move c: Conn, open: bool, mut letters: Vec<Letter>) needs { std.sys.Poll, std.sys.Net } {
+priv fn Host.settle(mut h: Host, fd: i32, move c: Conn, open: bool, mut letters: Vec<rooms.Letter>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
     let done = c.stage is .Closing
     if open && c.drain(fd) && c.outbox.len() <= MAX_UNSENT && !(done && c.outbox.is_empty()) {
         let interest = std.sys.Interest.of(if c.outbox.is_empty() { .Readable } else { .Writable })
@@ -153,7 +155,7 @@ priv fn Host.settle(mut h: Host, fd: i32, move c: Conn, open: bool, mut letters:
             return
         }
     }
-    letters.append_move(h.lobby.leave(fd.to_u64()))
+    letters.append_move(h.lobby.lose(fd.to_u64(), clock_ms()))
     std.sys.Poll.deregister(mut h.poll, fd) ?? ()
     std.sys.Net.close_quiet(std.os.from_raw(fd))
 }
@@ -193,7 +195,7 @@ priv fn is_busy(e: std.sys.IoError) -> bool {
 }
 
 /// Handles everything whole in the inbox. False when the connection must end now.
-priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, assets: Vec<Asset>, mut letters: Vec<Letter>) -> bool needs { std.sys.Random, std.sys.Clock } {
+priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: rooms.Lobby, fixed: Option<u64>, assets: Vec<Asset>, mut letters: Vec<rooms.Letter>) -> bool needs { std.sys.Random, std.sys.Clock } {
     let now_ms = clock_ms()
     c.pulse.heard_ms = now_ms
     // Nothing more is wanted once the answer is on its way.
@@ -238,9 +240,9 @@ priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, as
 }
 
 /// `fixed` seeds the first player, and the next number the second.
-priv fn draw(fixed: Option<u64>, now_ms: u64) -> Option<Fresh> needs { std.sys.Random } {
-    let .Some(b) = (try std.sys.Random.bytes(24)).ok() else { return .None }
+priv fn draw(fixed: Option<u64>, now_ms: u64) -> Option<rooms.Fresh> needs { std.sys.Random } {
+    let .Some(b) = (try std.sys.Random.bytes(32)).ok() else { return .None }
     let first = fixed ?? std.bytes.load_u64_le(b, 8)
     let second = if fixed is .Some(seed) { seed.wrapping_add(1) } else { std.bytes.load_u64_le(b, 16) }
-    .Some(Fresh { now_ms, code: std.bytes.load_u64_le(b, 0), first, second })
+    .Some(rooms.Fresh { now_ms, code: std.bytes.load_u64_le(b, 0), first, second, token: std.bytes.load_u64_le(b, 24) })
 }

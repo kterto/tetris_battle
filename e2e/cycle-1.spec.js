@@ -58,7 +58,7 @@ test("closing the tab tells the friend", async ({ visit }) => {
   const { ada, bob } = await startGame(visit);
   await playing(ada);
   await bob.close();
-  await expect(ada.getByRole("status")).toHaveText("Your friend left the game.");
+  await expect(ada.getByRole("status")).toHaveText("Your friend lost the connection.");
 });
 
 test("the copy button copies the room link", async ({ visit }) => {
@@ -107,7 +107,7 @@ test("the link of a room that is gone still lets you start a game", async ({ vis
 test("after a friend leaves, you can go back and start again", async ({ visit }) => {
   const { ada, bob } = await bothPlaying(visit);
   await bob.close();
-  await expect(ada.getByRole("status")).toHaveText("Your friend left the game.");
+  await expect(ada.getByRole("status")).toHaveText("Your friend lost the connection.");
   await ada.getByRole("button", { name: "Back to the start" }).click();
   await expect(ada.locator("#game")).toBeHidden();
   await expect(ada.getByRole("status")).toHaveText("");
@@ -116,9 +116,10 @@ test("after a friend leaves, you can go back and start again", async ({ visit })
 
 test("after the connection is lost, you can go back to the start", async ({ visit }) => {
   const { ada } = await bothPlaying(visit);
-  await ada.hangUp();
-  await expect(ada.getByRole("status")).toHaveText("The connection was lost.");
+  await ada.offline(5000);
+  await expect(ada.getByRole("status")).toHaveText("The connection was lost. Trying to get back…");
   await ada.getByRole("button", { name: "Back to the start" }).click();
+  await ada.waitForTimeout(5000);
   await startOver(ada, visit);
 });
 

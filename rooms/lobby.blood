@@ -1,0 +1,486 @@
+/// Rooms, with no sockets: connection numbers and messages in, messages out.
+namespace rooms
+
+/// The time and some unpredictable numbers for one call, drawn by the caller.
+@derive(Copy)
+pub struct Fresh {
+    pub now_ms: u64
+    pub code: u64
+    pub first: u64
+    pub second: u64
+    pub token: u64
+}
+
+@derive(Eq, Show)
+pub struct Letter {
+    pub to: u64
+    pub message: protocol.FromServer
+}
+
+/// How long a player may go without reporting, or without accepting an attack.
+priv const MAX_LATE_MS: u64 = 10_000
+/// A player who reported this recently has a connection that works.
+priv const JUST_NOW_MS: u64 = 2_000
+/// How far ahead of our clock a player may be, because clocks differ a little.
+priv const MAX_EARLY_MS: u64 = 500
+/// How long a player may be away in one game, all together.
+priv const MAX_AWAY_MS: u64 = 30_000
+
+priv const MAX_ROOMS: u64 = 200
+/// How long a room may wait for a friend, or show a result.
+priv const MAX_IDLE_MS: u64 = 1_800_000
+/// Entries kept of one player's game. The fastest repeat with every key held makes fewer.
+priv const MAX_PAST: u64 = 15_000
+
+priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+@derive(Copy, Eq)
+priv enum Phase {
+    /// For the second player.
+    Waiting
+    /// From the countdown to the end of the game. It stands still while a player is away.
+    Playing
+    /// The game has ended. Holds who has asked for another.
+    Over([bool; 2])
+}
+
+priv struct Room {
+    /// In seat order.
+    players: Vec<Player>
+    phase: Phase
+    /// The game being played, or the last one. Its number goes up with every game, so late reports can be told apart.
+    deal: protocol.Deal
+    /// Empty until both players have come.
+    seats: Vec<Seat>
+    /// When this game's first countdown started.
+    began_ms: u64
+    /// When this phase began, or its last countdown started.
+    since_ms: u64
+    wins: [u16; 2]
+    /// How the last game ended.
+    ending: Option<protocol.FromServer>
+}
+
+@derive(Copy)
+priv struct Player {
+    /// None while the player is away.
+    conn: Option<u64>
+    /// Whoever knows this may take the seat back.
+    token: u64
+    gone_ms: u64
+    /// Time spent away in this game, up to the last return.
+    away_ms: u64
+}
+
+priv struct Seat {
+    board: core.Board
+    /// Everything that happened on this board.
+    past: Vec<core.PlayerEvent>
+    /// Attacks sent to this player that are not in their log yet, oldest first.
+    owed: Vec<Owed>
+    /// Where the board stood at the last countdown.
+    from_tick: u32
+    heard_ms: u64
+}
+
+@derive(Copy)
+priv struct Owed {
+    lines: u16
+    sent_ms: u64
+}
+
+/// What time has done to a room.
+@derive(Copy, Eq)
+priv enum Fate {
+    Fine
+    Abandoned
+    Expired
+    /// These players have been silent for too long.
+    Silent([bool; 2])
+    /// This seat reports, but does not accept an attack.
+    Dodging(u64)
+    /// This seat was away for too long.
+    Forfeited(u64)
+}
+
+pub struct Lobby {
+    priv rooms: Map<str, Room>
+    /// Which room each seated connection is in.
+    priv seated: Map<u64, str>
+    priv game_ticks: u32
+}
+
+pub fn Lobby.new(game_ticks: u32 = core.GAME_TICKS) -> Lobby { Lobby { rooms: Map.new(), seated: Map.new(), game_ticks } }
+
+pub fn Lobby.is_seated(l: Lobby, who: u64) -> bool { l.seated.contains(who) }
+
+pub fn Lobby.receive(mut l: Lobby, from: u64, bytes: [u8], fresh: Fresh) -> Vec<Letter> {
+    let .Some(message) = (try protocol.FromClient.decode(bytes)).ok() else { return refuse(from, .BadMessage) }
+    match message {
+        .Create => l.create(from, fresh)
+        .Join(code) => l.join(from, code, fresh)
+        .Played(log) => l.play(from, log, fresh.now_ms)
+        .Rematch => l.rematch(from, fresh)
+        .Return { code, token } => l.come_back(from, code, token, fresh.now_ms)
+        .Leave => l.leave(from)
+    }
+}
+
+/// A connection ended. Its player may come back, so the seat waits.
+pub fn Lobby.lose(mut l: Lobby, who: u64, now_ms: u64) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let .Some(code) = l.seated.remove(who) else { return out }
+    let .Some(room) = l.rooms.remove(code) else { return out }
+    if room.seat_of(who) is .Some(seat) { room.lose(seat, now_ms, mut out) }
+    l.rooms.insert(move code, move room)
+    out
+}
+
+/// A player gives up their seat. The room closes, because a game needs both players.
+pub fn Lobby.leave(mut l: Lobby, who: u64) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let .Some(code) = l.seated.remove(who) else { return out }
+    let .Some(room) = l.rooms.remove(code) else { return out }
+    for p in room.players {
+        if p.conn is .Some(conn) && conn != who {
+            let _ = l.seated.remove(conn)
+            out.push(Letter { to: conn, message: .PeerLeft })
+        }
+    }
+    out
+}
+
+/// Does what time has made necessary in every room. The caller asks about once a second.
+pub fn Lobby.sweep(mut l: Lobby, now_ms: u64) -> Vec<Letter> {
+    let fates: Vec<(str, Fate)> = []
+    for code in l.rooms.keys_view() {
+        let .Some(room) = l.rooms.get_view(code) else { continue }
+        let fate = room.fate(now_ms, l.game_ticks)
+        if fate != .Fine { fates.push((code.clone(), fate)) }
+    }
+    let out: Vec<Letter> = []
+    for (code, fate) in fates { l.settle(code, fate, now_ms, mut out) }
+    out
+}
+
+priv fn Lobby.settle(mut l: Lobby, code: str, fate: Fate, now_ms: u64, mut out: Vec<Letter>) {
+    let .Some(room) = l.rooms.remove(code) else { return }
+    match fate {
+        .Fine => ()
+        .Abandoned => return
+        .Expired => {
+            for p in room.players {
+                if p.conn is .Some(conn) {
+                    let _ = l.seated.remove(conn)
+                    out.push(Letter { to: conn, message: .Refused(.Expired) })
+                }
+            }
+            return
+        }
+        .Silent(who) => {
+            for seat in 0..2u64 {
+                if who[seat] && room.players[seat].conn is .Some(conn) {
+                    let _ = l.seated.remove(conn)
+                    room.players[seat].away_ms += MAX_LATE_MS
+                    room.lose(seat, now_ms, mut out)
+                    out.push(Letter { to: conn, message: .Refused(.TooLate) })
+                }
+            }
+        }
+        .Dodging(seat) => {
+            let conn = room.players[seat].conn
+            l.rooms.insert(code.clone(), move room)
+            if conn is .Some(who) { out.append_move(l.throw_out(who)) }
+            return
+        }
+        .Forfeited(seat) => room.end_game(.Some((1 - seat).to_u8()), now_ms, mut out)
+    }
+    l.rooms.insert(code.clone(), move room)
+}
+
+/// For breaking the rules.
+priv fn Lobby.throw_out(mut l: Lobby, who: u64) -> Vec<Letter> {
+    let out = refuse(who, .BadMessage)
+    out.append_move(l.leave(who))
+    out
+}
+
+priv fn refuse(to: u64, why: protocol.Refusal) -> Vec<Letter> { [Letter { to, message: .Refused(why) }] }
+
+priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
+    if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    if l.rooms.len() >= MAX_ROOMS { return refuse(from, .Busy) }
+    let n = fresh.code
+    while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
+    let code = room_code(n)
+    l.rooms.insert(code.clone(), Room {
+        players: [Player.new(from, fresh.token)], phase: .Waiting, deal: protocol.Deal { game: 0, first: 0, second: 0 }
+        seats: [], began_ms: 0, since_ms: fresh.now_ms, wins: [0, 0], ending: .None
+    })
+    l.seated.insert(from, code.clone())
+    [Letter { to: from, message: .Seated { seat: 0, code, token: fresh.token } }]
+}
+
+priv fn Lobby.join(mut l: Lobby, from: u64, code: str, fresh: Fresh) -> Vec<Letter> {
+    if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    let .Some(room) = l.rooms.remove(code) else { return refuse(from, .UnknownRoom) }
+    let out: Vec<Letter> = []
+    if room.players.len() == 2 {
+        out = refuse(from, .RoomFull)
+    } else {
+        room.players.push(Player.new(from, fresh.token))
+        l.seated.insert(from, code.clone())
+        out.push(Letter { to: from, message: .Seated { seat: 1, code: code.clone(), token: fresh.token } })
+        room.start_game(l.game_ticks, fresh, mut out)
+    }
+    l.rooms.insert(code.clone(), move room)
+    out
+}
+
+priv fn Lobby.come_back(mut l: Lobby, from: u64, code: str, token: u64, now_ms: u64) -> Vec<Letter> {
+    if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    let .Some(room) = l.rooms.remove(code) else { return refuse(from, .UnknownRoom) }
+    let out: Vec<Letter> = []
+    if room.seat_with(token) is .Some(seat) {
+        if room.players[seat].conn is .Some(old) {
+            let _ = l.seated.remove(old)
+            out.push(Letter { to: old, message: .Refused(.Elsewhere) })
+            room.lose(seat, now_ms, mut out)
+        }
+        l.seated.insert(from, code.clone())
+        room.welcome_back(seat, from, code, l.game_ticks, now_ms, mut out)
+    } else { out = refuse(from, .UnknownRoom) }
+    l.rooms.insert(code.clone(), move room)
+    out
+}
+
+priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, now_ms: u64) -> Vec<Letter> {
+    // The seat can be gone while a report is on its way.
+    let .Some(code) = l.seated.get_cloned(from) else { return [] }
+    let .Some(room) = l.rooms.remove(code) else { return [] }
+    let out: Vec<Letter> = []
+    let fair = true
+    // A report can cross with the news that its game has ended.
+    let stale = room.phase is .Over(_) || (room.phase == .Playing && log.game != room.deal.game)
+    if !stale && room.seat_of(from) is .Some(seat) {
+        if room.judge(seat, log, l.game_ticks, now_ms) is .Some(lines) {
+            room.tell(1 - seat, .PeerPlayed(log.clone()), mut out)
+            if lines > 0 { room.tell(1 - seat, .Attacked(lines), mut out) }
+            if core.game_over(room.seats[0].board, room.seats[1].board, l.game_ticks) { room.end_game(.None, now_ms, mut out) }
+        } else { fair = false }
+    }
+    l.rooms.insert(move code, move room)
+    if fair { out } else { l.throw_out(from) }
+}
+
+priv fn Lobby.rematch(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
+    let .Some(code) = l.seated.get_cloned(from) else { return [] }
+    let .Some(room) = l.rooms.remove(code) else { return [] }
+    let out: Vec<Letter> = []
+    if room.phase is .Over(before) && room.seat_of(from) is .Some(seat) && !before[seat] {
+        let asked = before
+        asked[seat] = true
+        if asked[1 - seat] { room.start_game(l.game_ticks, fresh, mut out) } else {
+            room.phase = .Over(asked)
+            room.tell(1 - seat, .RematchAsked, mut out)
+        }
+    }
+    l.rooms.insert(move code, move room)
+    out
+}
+
+priv fn Player.new(conn: u64, token: u64) -> Player { Player { conn: .Some(conn), token, gone_ms: 0, away_ms: 0 } }
+
+/// Time away in this game, including now.
+priv fn Player.away(p: Player, now_ms: u64) -> u64 { p.away_ms + (if p.conn is .None { now_ms - p.gone_ms } else { 0 }) }
+
+priv fn Player.seconds_left(p: Player, now_ms: u64) -> u8 {
+    ((MAX_AWAY_MS - std.num.min(p.away(now_ms), MAX_AWAY_MS) + 999) / 1000).to_u8()
+}
+
+priv fn Seat.new(seed: u64, now_ms: u64) -> Seat {
+    Seat { board: core.Board.new(seed), past: [], owed: [], from_tick: 0, heard_ms: now_ms }
+}
+
+priv fn Room.seat_of(r: Room, conn: u64) -> Option<u64> {
+    for seat in 0..r.players.len() { if r.players[seat].conn == .Some(conn) { return .Some(seat) } }
+    .None
+}
+
+priv fn Room.seat_with(r: Room, token: u64) -> Option<u64> {
+    for seat in 0..r.players.len() { if r.players[seat].token == token { return .Some(seat) } }
+    .None
+}
+
+priv fn Room.is_here(r: Room, seat: u64) -> bool { seat < r.players.len() && r.players[seat].conn.is_some() }
+
+/// Nothing is sent to a player who is away. They get everything when they return.
+priv fn Room.tell(r: Room, seat: u64, message: protocol.FromServer, mut out: Vec<Letter>) {
+    if seat < r.players.len() && r.players[seat].conn is .Some(to) { out.push(Letter { to, message: message.clone() }) }
+}
+
+priv fn Room.tell_both(r: Room, message: protocol.FromServer, mut out: Vec<Letter>) {
+    for seat in 0..2u64 { r.tell(seat, message, mut out) }
+}
+
+priv fn Room.start_game(mut r: Room, ticks: u32, fresh: Fresh, mut out: Vec<Letter>) {
+    r.phase = .Playing
+    r.deal = protocol.Deal { game: r.deal.game.wrapping_add(1), first: fresh.first, second: fresh.second }
+    r.seats = [Seat.new(fresh.first, fresh.now_ms), Seat.new(fresh.second, fresh.now_ms)]
+    r.began_ms = fresh.now_ms
+    r.since_ms = fresh.now_ms
+    r.tell_both(.Start { ticks, deal: r.deal }, mut out)
+    for seat in 0..2u64 {
+        r.players[seat].away_ms = 0
+        r.players[seat].gone_ms = fresh.now_ms
+        if !r.is_here(seat) { r.tell(1 - seat, .PeerAway(r.players[seat].seconds_left(fresh.now_ms)), mut out) }
+    }
+}
+
+/// `by_absence` names the winner when the other player stayed away.
+priv fn Room.end_game(mut r: Room, by_absence: Option<u8>, now_ms: u64, mut out: Vec<Letter>) {
+    let scores = core.scores(r.seats[0].board, r.seats[1].board)
+    let winner: Option<u8> = if by_absence.is_some() { by_absence } else { core.winner(scores) }
+    if winner is .Some(seat) { r.wins[seat.to_u64()] = r.wins[seat.to_u64()].wrapping_add(1) }
+    r.phase = .Over([false, false])
+    r.since_ms = now_ms
+    let ending: protocol.FromServer = .GameOver { winner, scores, wins: r.wins, forfeit: by_absence.is_some() }
+    r.tell_both(ending, mut out)
+    r.ending = .Some(ending)
+}
+
+/// The player in this seat is away from now on.
+priv fn Room.lose(mut r: Room, seat: u64, now_ms: u64, mut out: Vec<Letter>) {
+    r.players[seat].conn = .None
+    r.players[seat].gone_ms = now_ms
+    r.tell(1 - seat, .PeerAway(r.players[seat].seconds_left(now_ms)), mut out)
+}
+
+/// Gives a player everything they need to go on, and starts the game again if both are here.
+priv fn Room.welcome_back(mut r: Room, seat: u64, conn: u64, code: str, ticks: u32, now_ms: u64, mut out: Vec<Letter>) {
+    r.players[seat].away_ms = r.players[seat].away(now_ms)
+    // Coming back just before every deadline does not help.
+    if r.phase == .Playing && r.is_here(1 - seat) && r.players[seat].away_ms >= MAX_AWAY_MS {
+        r.end_game(.Some((1 - seat).to_u8()), now_ms, mut out)
+    }
+    r.players[seat].conn = .Some(conn)
+    let seated: protocol.FromServer = .Seated { seat: seat.to_u8(), code: code.clone(), token: r.players[seat].token }
+    if r.seats.is_empty() {
+        r.tell(seat, seated, mut out)
+        return
+    }
+    r.tell(seat, .Restore { ticks, deal: r.deal, wins: r.wins }, mut out)
+    for side in 0..2u64 {
+        let past = r.seats[side].past
+        let at: u64 = 0
+        while at < past.len() {
+            let end = std.num.min(at + protocol.MAX_EVENTS, past.len())
+            r.tell(seat, .Past { seat: side.to_u8(), events: past[at..end].to_vec() }, mut out)
+            at = end
+        }
+    }
+    r.tell(seat, seated, mut out)
+    r.tell(seat, .Restored([r.seats[0].mark(), r.seats[1].mark()]), mut out)
+    let friend_here = r.is_here(1 - seat)
+    if r.phase is .Over(asked) {
+        if r.ending is .Some(ending) { r.tell(seat, ending, mut out) }
+        if asked[1 - seat] { r.tell(seat, .RematchAsked, mut out) }
+    } else {
+        for o in r.seats[seat].owed { r.tell(seat, .Attacked(o.lines), mut out) }
+        if friend_here { r.go_on(now_ms) }
+    }
+    if friend_here { r.tell_both(.PeerHere, mut out) } else {
+        r.tell(seat, .PeerAway(r.players[1 - seat].seconds_left(now_ms)), mut out)
+    }
+}
+
+/// Starts the clocks again, with a countdown.
+priv fn Room.go_on(mut r: Room, now_ms: u64) {
+    r.since_ms = now_ms
+    for seat in 0..2u64 {
+        r.seats[seat].from_tick = r.seats[seat].board.tick
+        for i in 0..r.seats[seat].owed.len() { r.seats[seat].owed[i].sent_ms = now_ms + COUNTDOWN_MS }
+    }
+}
+
+priv fn Room.fate(r: Room, now_ms: u64, limit: u32) -> Fate {
+    if !r.is_here(0) && !r.is_here(1) {
+        for p in r.players { if now_ms - p.gone_ms < MAX_AWAY_MS { return .Fine } }
+        return .Abandoned
+    }
+    if r.phase != .Playing { return if now_ms > r.since_ms + MAX_IDLE_MS { .Expired } else { .Fine } }
+    for seat in 0..2u64 {
+        if !r.is_here(seat) { return if r.players[seat].away(now_ms) >= MAX_AWAY_MS { .Forfeited(seat) } else { .Fine } }
+    }
+    let silent = [false, false]
+    for seat in 0..2u64 {
+        let owes = r.has_not_accepted(seat, now_ms)
+        let late = r.is_behind(seat, now_ms, limit)
+        if owes && !late && now_ms <= r.seats[seat].heard_ms + JUST_NOW_MS { return .Dodging(seat) }
+        silent[seat] = owes || late
+    }
+    if silent[0] || silent[1] { .Silent(silent) } else { .Fine }
+}
+
+priv fn Room.has_not_accepted(r: Room, seat: u64, now_ms: u64) -> bool {
+    let owed = r.seats[seat].owed
+    owed.len() > 0 && now_ms > owed[0].sent_ms + MAX_LATE_MS
+}
+
+/// Whether a player's board is too far behind the clock. A board that has finished is not.
+priv fn Room.is_behind(r: Room, seat: u64, now_ms: u64, limit: u32) -> bool {
+    if now_ms <= MAX_LATE_MS { return false }
+    let expected = r.seats[seat].from_tick + ticks_by(r.since_ms, now_ms - MAX_LATE_MS)
+    r.seats[seat].board.tick < std.num.min(expected, limit)
+}
+
+/// Replays `log` on our copy of the board and checks it against the clock.
+/// Gives the lines of garbage it sent, or none when it breaks the rules.
+priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, limit: u32, now_ms: u64) -> Option<u16> {
+    if r.seats.is_empty() { return .None }
+    // Pauses count here too. A player hears of a pause late, and may play until then.
+    if log.upto > std.num.min(ticks_by(r.began_ms, now_ms + MAX_EARLY_MS), limit) { return .None }
+    for e in log.events { if e.what is .Did(_) && e.tick >= limit { return .None } }
+    if r.seats[seat].past.len() + log.events.len() > MAX_PAST { return .None }
+    let sent = r.seats[seat].board.sent
+    if (try r.seats[seat].accept(log)).is_err() { return .None }
+    r.seats[seat].heard_ms = now_ms
+    let lines = (r.seats[seat].board.sent - sent).to_u16()
+    if lines > 0 { r.seats[1 - seat].owed.push(Owed { lines, sent_ms: now_ms }) }
+    .Some(lines)
+}
+
+priv const COUNTDOWN_MS: u64 = core.COUNTDOWN_TICKS.to_u64() * 1000 / core.TICKS_PER_SECOND.to_u64()
+
+/// Ticks a player in perfect time makes by `now_ms`, after a countdown that starts at `since_ms`.
+priv fn ticks_by(since_ms: u64, now_ms: u64) -> u32 {
+    let start = since_ms + COUNTDOWN_MS
+    ((std.num.max(now_ms, start) - start) * core.TICKS_PER_SECOND.to_u64() / 1000).to_u32()
+}
+
+priv fn Seat.mark(s: Seat) -> protocol.Mark { protocol.Mark { upto: s.board.tick, hash: s.board.hash() } }
+
+priv fn Seat.accept(mut s: Seat, log: protocol.Log) fails { core.BadLog } {
+    let accepted: u64 = 0
+    for e in log.events {
+        if e.what is .Attacked(lines) {
+            if accepted == s.owed.len() || s.owed[accepted].lines != lines { fail core.BadLog {} }
+            accepted += 1
+        }
+    }
+    s.owed = s.owed[accepted..].to_vec()
+    s.board.replay(log.events, log.upto)?
+    if s.board.hash() != log.hash { fail core.BadLog {} }
+    for e in log.events { s.past.push(e) }
+}
+
+priv fn room_code(n: u64) -> str {
+    let code = ""
+    let rest = n
+    for _ in 0..protocol.CODE_LEN {
+        let i = rest % CODE_LETTERS.len()
+        code.push(CODE_LETTERS[i..i + 1])
+        rest /= CODE_LETTERS.len()
+    }
+    code
+}

@@ -1,0 +1,287 @@
+/// Whole games between two pages whose connections keep failing.
+namespace trial
+
+priv const STEP_US: u32 = 16_667
+/// A page gives up on a silent connection after this long, as in web/app.js.
+priv const SILENT_MS: u64 = 6_000
+
+priv struct Mail {
+    due_ms: u64
+    bytes: std.bytes.Bytes
+}
+
+priv struct Page {
+    session: client.Session
+    /// The connection this page believes in, and whether it still carries anything.
+    conn: u64
+    alive: bool
+    died_ms: u64
+    /// When a page without a connection tries again, and whether it is trying now.
+    retry_ms: u64
+    trying: bool
+    to_server: Vec<Mail>
+    to_page: Vec<Mail>
+}
+
+priv struct World {
+    lobby: rooms.Lobby
+    pages: Vec<Page>
+    now_ms: u64
+    next_conn: u64
+    swept_ms: u64
+    seed: u64
+    /// How long both have been without a connection, now and at most.
+    both_gone_ms: u64
+    longest_ms: u64
+}
+
+@derive(Copy)
+priv struct Tally { cuts: u64, half_open: u64, refreshes: u64, forfeits: u64, finished: u64, pauses: u64, checks: u64, abandoned: u64 }
+
+@overflow(wrap)
+priv fn roll(mut r: u64, sides: u64) -> u64 {
+    r = r * 6364136223846793005 + 1442695040888963407
+    (r >> 33) % sides
+}
+
+priv fn Page.new(conn: u64) -> Page {
+    Page { session: client.Session.new(), conn, alive: true, died_ms: 0, retry_ms: 0, trying: false, to_server: [], to_page: [] }
+}
+
+priv fn World.fresh(mut w: World) -> rooms.Fresh {
+    rooms.Fresh { now_ms: w.now_ms, code: 5, first: roll(mut w.seed, 1_000_000), second: roll(mut w.seed, 1_000_000), token: roll(mut w.seed, 1 << 31) }
+}
+
+priv fn World.send(mut w: World, who: u64, m: protocol.FromClient) {
+    if w.pages[who].alive { w.pages[who].to_server.push(Mail { due_ms: w.now_ms + 75, bytes: m.encode() }) }
+}
+
+/// Letters to connections that are dead or gone are lost.
+priv fn World.post(mut w: World, letters: [rooms.Letter]) {
+    for letter in letters {
+        for who in 0..w.pages.len() {
+            if w.pages[who].conn == letter.to && w.pages[who].alive {
+                w.pages[who].to_page.push(Mail { due_ms: w.now_ms + 75, bytes: letter.message.encode() })
+            }
+        }
+    }
+}
+
+/// Everything under way is lost. The server may hear of it, or not.
+priv fn World.kill(mut w: World, who: u64, server_knows: bool) {
+    w.pages[who].alive = false
+    w.pages[who].died_ms = w.now_ms
+    w.pages[who].to_server = []
+    w.pages[who].to_page = []
+    if server_knows {
+        let letters = w.lobby.lose(w.pages[who].conn, w.now_ms)
+        w.post(letters)
+    }
+}
+
+priv fn World.deliver(mut w: World, who: u64) {
+    while w.pages[who].to_server.len() > 0 && w.pages[who].to_server[0].due_ms <= w.now_ms {
+        let .Some(mail) = (try w.pages[who].to_server.remove(0)).ok() else { break }
+        let fresh = w.fresh()
+        let letters = w.lobby.receive(w.pages[who].conn, mail.bytes, fresh)
+        w.post(letters)
+    }
+    while w.pages[who].to_page.len() > 0 && w.pages[who].to_page[0].due_ms <= w.now_ms {
+        let .Some(mail) = (try w.pages[who].to_page.remove(0)).ok() else { break }
+        let .Some(m) = (try protocol.FromServer.decode(mail.bytes)).ok() else { assert false; return }
+        // An honest page is never thrown out, whatever its connection does.
+        assert !(m is .Refused(.BadMessage))
+        w.pages[who].session.receive(m)
+    }
+}
+
+/// One tick of real time for everyone.
+priv fn World.step(mut w: World) {
+    let passed: u64 = if w.now_ms % 50 == 34 { 16 } else { 17 }
+    w.now_ms += passed
+    w.both_gone_ms = if w.pages.len() == 2 && !w.pages[0].alive && !w.pages[1].alive { w.both_gone_ms + passed } else { 0 }
+    w.longest_ms = std.num.max(w.longest_ms, w.both_gone_ms)
+    if w.now_ms >= w.swept_ms + 1_000 {
+        w.swept_ms = w.now_ms
+        let letters = w.lobby.sweep(w.now_ms)
+        w.post(letters)
+    }
+    for who in 0..w.pages.len() {
+        w.deliver(who)
+        if w.pages[who].session.phase != .Cut { w.pages[who].trying = false }
+        if w.pages[who].session.phase == .Cut && !w.pages[who].trying {
+            if w.pages[who].alive { w.kill(who, true) }
+            if w.now_ms >= w.pages[who].retry_ms {
+                w.pages[who].trying = true
+                w.next_conn += 1
+                w.pages[who].conn = w.next_conn
+                w.pages[who].alive = true
+                if w.pages[who].session.ticket() is .Some(ticket) { w.send(who, ticket) }
+            }
+        } else if w.pages[who].session.phase != .Cut && !w.pages[who].alive && w.now_ms >= w.pages[who].died_ms + SILENT_MS {
+            w.pages[who].session.cut()
+        }
+        w.pages[who].session.run(STEP_US)
+        while w.pages[who].session.next_out() is .Some(m) { w.send(who, m) }
+    }
+}
+
+priv fn seat_both(seed: u64, ticks: u32) -> World {
+    let w = World { lobby: rooms.Lobby.new(ticks), pages: [Page.new(1), Page.new(2)], now_ms: 0, next_conn: 2, swept_ms: 0, seed, both_gone_ms: 0, longest_ms: 0 }
+    w.send(0, .Create)
+    for _ in 0..12u64 { w.step() }
+    w.send(1, .Join(w.pages[0].session.code.clone()))
+    for _ in 0..12u64 { w.step() }
+    w
+}
+
+/// The room is gone, which may happen only after both were away for thirty seconds.
+priv fn World.is_abandoned(w: World) -> bool {
+    for p in w.pages { if p.session.phase != .Refused(.UnknownRoom) { return false } }
+    assert w.longest_ms >= 29_800
+    true
+}
+
+priv fn World.is_over(w: World) -> bool { w.pages[0].session.phase == .GameOver && w.pages[1].session.phase == .GameOver }
+
+/// Some trouble for one player: a cut, a half-dead connection, or a refresh.
+priv fn World.trouble(mut w: World, who: u64, mut t: Tally) {
+    let short = roll(mut w.seed, 4) > 0
+    let gone_ms = if short { roll(mut w.seed, 3_000) } else { roll(mut w.seed, 40_000) }
+    match roll(mut w.seed, 3) {
+        0 => {
+            t.cuts += 1
+            w.kill(who, true)
+            w.pages[who].session.cut()
+        }
+        1 => {
+            // The page plays on until it notices, and the server may learn of it much later.
+            t.half_open += 1
+            w.kill(who, roll(mut w.seed, 2) == 0)
+            gone_ms += roll(mut w.seed, SILENT_MS)
+        }
+        _ => {
+            t.refreshes += 1
+            let ticket = w.pages[who].session.ticket()
+            w.kill(who, roll(mut w.seed, 4) > 0)
+            let page = Page.new(0)
+            // The new page has only the ticket.
+            if ticket is .Some(.Return { code, token }) {
+                page.session.receive(.Seated { seat: 0, code: code.clone(), token })
+            }
+            page.alive = false
+            page.session.cut()
+            w.pages[who] = page
+        }
+    }
+    w.pages[who].retry_ms = w.now_ms + gone_ms
+}
+
+priv fn World.press_something(mut w: World, who: u64) {
+    let keys: [core.Action; 8] = [.Left, .Right, .SoftDrop, .HardDrop, .HardDrop, .Clockwise, .CounterClockwise, .Hold]
+    let key = keys[roll(mut w.seed, 8)]
+    if roll(mut w.seed, 3) == 0 { w.pages[who].session.key_down(key) } else { w.pages[who].session.press(key) }
+    if roll(mut w.seed, 3) == 0 { w.pages[who].session.release_all() }
+}
+
+/// Plays one game to its end, with trouble about every `every` ticks. Everything must agree afterwards.
+/// False when both stayed away and the room closed.
+priv fn World.play_out(mut w: World, every: u64, mut t: Tally) -> bool {
+    let steps: u64 = 0
+    let was_paused = false
+    while !w.is_over() {
+        steps += 1
+        assert steps < 30_000
+        if w.is_abandoned() {
+            t.abandoned += 1
+            return false
+        }
+        w.step()
+        for who in 0..2u64 {
+            if roll(mut w.seed, 10) == 0 { w.press_something(who) }
+            let p = w.pages[who].session.phase
+            if w.pages[who].alive && p != .Cut && p != .GameOver && roll(mut w.seed, every) == 0 { w.trouble(who, mut t) }
+            assert !w.pages[who].session.broken
+        }
+        let paused = w.pages[0].session.phase == .Paused || w.pages[1].session.phase == .Paused
+        if paused && !was_paused { t.pauses += 1 }
+        was_paused = paused
+    }
+    // Let everything arrive.
+    for _ in 0..30u64 { w.step() }
+    let a = w.pages[0].session
+    let b = w.pages[1].session
+    let assert .Some(ours) = a.result
+    let assert .Some(theirs) = b.result
+    assert ours.scores == [theirs.scores[1], theirs.scores[0]] && ours.forfeit == theirs.forfeit
+    assert a.wins == [b.wins[1], b.wins[0]]
+    assert (ours.outcome == .Won) == (theirs.outcome == .Lost) && (ours.outcome == .Tied) == (theirs.outcome == .Tied)
+    if ours.forfeit { t.forfeits += 1 } else { t.finished += 1 }
+    true
+}
+
+/// Both boards on both screens, once nothing is under way and no key is held.
+priv fn World.agree(mut w: World, mut t: Tally) {
+    for _ in 0..12u64 {
+        for who in 0..2u64 { w.deliver(who) }
+        w.now_ms += 17
+    }
+    let a = w.pages[0].session.boards
+    let b = w.pages[1].session.boards
+    // Nobody presses anything, so the ticks not reported yet hold no moves.
+    for (mine, theirs) in [(a[0].clone(), b[1].clone()), (b[0].clone(), a[1].clone())] {
+        let seen = theirs.clone()
+        assert mine.tick >= seen.tick && mine.tick - seen.tick < client.REPORT_TICKS
+        while seen.tick < mine.tick { seen.advance() }
+        assert mine.hash() == seen.hash()
+        t.checks += 1
+    }
+}
+
+priv fn troubled(seeds: u64, first: u64) -> Tally {
+    let t = Tally { cuts: 0, half_open: 0, refreshes: 0, forfeits: 0, finished: 0, pauses: 0, checks: 0, abandoned: 0 }
+    for i in first..first + seeds {
+        let w = seat_both(i * 7919 + 1, 600)
+        if !w.play_out(300 + (i % 4) * 300, mut t) { continue }
+        for who in 0..2u64 {
+            w.pages[who].session.release_all()
+            w.pages[who].session.ask_rematch()
+        }
+        for _ in 0..240u64 { w.step() }
+        // The next game starts whatever happened in this one.
+        assert w.pages[0].session.game == 2 && w.pages[1].session.phase == .Playing
+        w.agree(mut t)
+    }
+    t
+}
+
+test "random drops and returns never break a game" {
+    let t = troubled(400, 0)
+    assert t.cuts > 100 && t.half_open > 100 && t.refreshes > 100
+    assert t.forfeits > 20 && t.finished > 100 && t.checks == 2 * (400 - t.abandoned)
+}
+
+test "in the middle of a game, both screens agree after every return" {
+    let t = Tally { cuts: 0, half_open: 0, refreshes: 0, forfeits: 0, finished: 0, pauses: 0, checks: 0, abandoned: 0 }
+    for i in 0..150u64 {
+        let w = seat_both(i * 104729 + 3, 7_200)
+        for _ in 0..180 + roll(mut w.seed, 300) {
+            w.step()
+            for who in 0..2u64 { if roll(mut w.seed, 6) == 0 { w.press_something(who) } }
+        }
+        let who = i % 2
+        w.trouble(who, mut t)
+        w.pages[who].retry_ms = w.now_ms + roll(mut w.seed, 9_000)
+        for who in 0..2u64 { w.pages[who].session.release_all() }
+        let steps: u64 = 0
+        while w.pages[0].session.phase != .Playing || w.pages[1].session.phase != .Playing || !w.pages[who].alive {
+            w.step()
+            steps += 1
+            assert steps < 2_000
+        }
+        for _ in 0..10u64 { w.step() }
+        w.agree(mut t)
+        assert !w.pages[0].session.broken && !w.pages[1].session.broken
+    }
+    assert t.checks == 300
+}

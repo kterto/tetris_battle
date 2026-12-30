@@ -1,0 +1,9 @@
+/// Rooms and the rules between two players. Pure: the caller brings the time, the messages and the random numbers.
+Package {
+    name: "rooms"
+    caps: []
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "protocol", caps: [] }
+    ]
+}

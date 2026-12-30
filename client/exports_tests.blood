@@ -3,7 +3,7 @@ namespace client
 test "the view has a fixed size in every phase" {
     let s = Session.new()
     assert view(s).len() == VIEW_LEN
-    s.receive(.Seated { seat: 1, code: "ABC234" })
+    s.receive(.Seated { seat: 1, code: "ABC234", token: 77 })
     let waiting = view(s)
     assert waiting.len() == VIEW_LEN
     assert waiting.to_str_range(12, 18)? == "ABC234"
@@ -13,7 +13,7 @@ test "the view has a fixed size in every phase" {
 
 priv fn fresh() -> Session {
     let s = Session.new()
-    s.receive(.Seated { seat: 0, code: "ABC234" })
+    s.receive(.Seated { seat: 0, code: "ABC234", token: 77 })
     s.receive(.Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 1, second: 2 } })
     s
 }
@@ -98,7 +98,7 @@ test "the view carries the game, the games won and the result" {
     let s = fresh()
     assert view(s).view_of()[MATCH + GAME] == 1 && view(s).view_of()[MATCH + RESULT] == 0
     let scores = [core.Score { kos: 1, sent: 300 }, core.Score { kos: 1, sent: 7 }]
-    s.receive(.GameOver { winner: .Some(0), scores })
+    s.receive(.GameOver { winner: .Some(0), scores, wins: [1, 0], forfeit: false })
     let v = view(s)
     assert v.len() == VIEW_LEN
     assert v.view_of()[MATCH + GAME] == 1 && u16_at(s, MATCH + WINS) == 1 && u16_at(s, MATCH + WINS + 2) == 0
@@ -115,7 +115,7 @@ test "the view carries the game, the games won and the result" {
 test "every way to end a game has its own code" {
     for (winner, kos, code) in [(Option.Some(1u8), 5u32, 1u8), (.Some(1), 4, 2), (.Some(1), 0, 3), (.None, 0, 0)] {
         let s = fresh()
-        s.receive(.GameOver { winner, scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos, sent: 0 }] })
+        s.receive(.GameOver { winner, scores: [core.Score { kos: 0, sent: 0 }, core.Score { kos, sent: 0 }], wins: [0, 0], forfeit: false })
         assert view(s).view_of()[MATCH + RESULT] == (if winner.is_some() { 2 } else { 3 })
         assert view(s).view_of()[MATCH + REASON] == code
     }
@@ -123,7 +123,7 @@ test "every way to end a game has its own code" {
 
 test "the view tells who wants another game" {
     let s = fresh()
-    s.receive(.GameOver { winner: .Some(0), scores: [core.Score { kos: 5, sent: 0 }, core.Score { kos: 0, sent: 0 }] })
+    s.receive(.GameOver { winner: .Some(0), scores: [core.Score { kos: 5, sent: 0 }, core.Score { kos: 0, sent: 0 }], wins: [0, 0], forfeit: false })
     assert view(s).view_of()[MATCH + REMATCH] == 0
     s.receive(.RematchAsked)
     assert view(s).view_of()[MATCH + REMATCH] == 2

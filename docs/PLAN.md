@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** the user plays Cycle 7 and says whether the attack values feel right, then merges `cycle-7`. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
+**Next action:** the user plays Cycle 8, then merges `cycle-8`. It is the last cycle that needs building. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
@@ -16,8 +16,8 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 4 | Win a game, play again, and count the games won | done |
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
 | 6 | Play a friend over the internet | merged, waiting for the user to deploy |
-| 7 | Use T-spins and back-to-backs | waiting for the user to play it |
-| 8 | Survive a refresh or a dropped connection | not started |
+| 7 | Use T-spins and back-to-backs | done |
+| 8 | Survive a refresh or a dropped connection | waiting for the user to play it |
 
 ## How to work on this plan
 
@@ -59,7 +59,8 @@ Source key: **V** seen in a video. **U** decided by the user. **A** assumed; the
 | Clock | Each player gets exactly 2 minutes of play on their own board. A player who finishes first waits for the other | A |
 | Between games | The result stays until both players press "Play again" | A |
 | End of a match | None. The count goes on until a player leaves | A |
-| Leaving during a game | That game has no winner, and the count ends | A |
+| Leaving during a game | Pressing "Back to the start" ends the game without a winner, and the count ends | A |
+| Losing the connection | The game waits. 30 seconds away in one game, in total, loses that game | A |
 | Piece order | Each player gets their own random sequence | V, U |
 | Randomizer | 7-bag, so no long droughts | A |
 | Rotation | SRS with wall kicks | A |
@@ -94,8 +95,10 @@ A browser gives WebAssembly no direct access to the page, so a thin JavaScript f
 |---|---|---|
 | `core/` | Blood | Pure game rules. No capabilities: no clock, network or randomness from outside |
 | `protocol/` | Blood | Message encoding, and validation of everything received |
-| `server/` | Blood | Rooms, match state, relaying, serving the page |
+| `rooms/` | Blood | Rooms, match state, pauses, results and relaying. Pure, like the core |
+| `server/` | Blood | Sockets, limits per connection, serving the page |
 | `client/` | Blood to WebAssembly | Input handling, both boards, the list of things to draw |
+| `trial/` | Blood | Tests only: the real rooms and two real pages over a simulated bad network |
 | `web/` | HTML, JavaScript | Canvas, keyboard, sound and WebSocket glue only |
 | `e2e/` | JavaScript | Two-browser tests with Playwright. Test tool only, never shipped |
 
@@ -115,7 +118,7 @@ pub fn Board.hash(b: Board) -> u64
 - The server replays each log with the same `core` code. It alone decides attacks, KOs, the clock and results.
 - For an incoming attack, the client logs the tick at which it received it. Server and client therefore apply it at the same tick, and no rollback is needed.
 - The friend's client replays your log to draw your board.
-- The match is a state machine: `waiting -> countdown -> playing -> gameOver -> countdown`, plus `paused` in Cycle 8.
+- The match is a state machine: `waiting -> countdown -> playing -> gameOver -> countdown`. While a player is away, `playing` stands still.
 - Rooms live in memory in one server process. No database or accounts.
 
 ### Checked before choosing this design
@@ -387,23 +390,45 @@ Story: T-spins and back-to-backs hit harder, and the game names them.
 
 - [x] All shared proof items except the user check
 - [x] A scripted T-spin double, the move in the reference video, sends 4 lines
-- [ ] The user confirms the attack values feel right, or changes them
+- [x] The user played it and merged it, without changing any attack value
 
 ## Cycle 8. Survive a bad connection
 
 Story: if one of us refreshes or drops, the match waits and carries on.
 
-- [ ] Server: a private token gives a returning player their seat back
-- [ ] Server: pause both boards and the clock on a drop; forfeit after 30 seconds
-- [ ] Server: rebuild a returning player's boards from the logs
-- [ ] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
-- [ ] Client: handle a background tab, which browsers slow down
+### Design
 
-Proof:
-- [ ] All shared proof items
-- [ ] Refresh during play: hashes before and after match
-- [ ] Cut the network for 10 seconds, then for more than 30
-- [ ] A link holder without the token cannot take a seat
+- **A private ticket.** Taking a seat gives the page a random 64-bit token, which only that player is told. Room code plus token gets the seat back. The page keeps it in the tab's own storage, so a refresh finds it, and the same browser can still play both sides in two tabs. The link alone never takes a seat, not even an empty one.
+- **Gone is not left.** A closed connection means "away". Only "Back to the start" leaves for good, and says so to the server; that closes the room at once, as before.
+- **Pause.** When a player goes away during a game, both boards and the clock stop. When both are here again, 3, 2, 1, and play goes on from the same ticks.
+- **30 seconds away in one game loses it** (A: in total, not for each drop, so nobody can stall a game for ever). The friend wins that game and the room stays, so the player can still come back and play again. If both are away nobody wins, and the room closes after 30 seconds.
+- **Silence counts.** 10 seconds without a report is treated as gone, and those 10 seconds count. A player who keeps reporting but does not accept an attack for 10 seconds is cheating, and that ends the game as before.
+- **Coming back.** The server keeps both logs of the current game, at most 15,000 entries each. It sends them back in pieces with the hashes to expect, then the attacks not yet accepted. A page that was only cut off adds the moves the server had not received, so nothing is lost. A refreshed page loses at most what was on its way, about a tenth of a second.
+- **Clocks.** "Nobody plays faster than the clock" is checked against all the time since the game began, pauses included, because a pause takes time to reach the other player. "Too far behind" is counted from each player's own tick at the last resume.
+- **Noticing a dead connection.** The server sends every seated player a beat each second. A page that hears nothing for 6 seconds, also after the computer slept, stops its game and reconnects by itself, again and again, until it is back or the player gives up. Stalls of up to 5 seconds still pass without a pause.
+- **One tab per seat.** Opening the same seat in another tab moves it there, and the old tab says so.
+- **The server counts the games won**, because a refreshed page has forgotten them.
+
+### Work, in order
+
+1. The seat waits
+   - [x] Protocol: ticket, away, here, restore, leave and beat; bad ones are rejected
+   - [x] Server: a private token gives a returning player their seat back
+   - [x] Server: pause both boards and the clock on a drop; forfeit after 30 seconds away
+   - [x] Server: send a returning player both logs, and the attacks still owed
+2. The page comes back
+   - [x] Client: rebuild the boards, and add what the server had missed
+   - [x] Client: reconnect by itself, with a "waiting for friend" overlay and a resume countdown
+   - [x] Client: a background tab plays on, and a sleeping computer reconnects
+
+### Proof
+
+- [x] All shared proof items except the user check
+- [x] Refresh during play: hashes before and after match
+- [x] Cut the network for 10 seconds, then for more than 30
+- [x] A link holder without the token cannot take a seat
+- [x] Thousands of random drops and returns: both screens and the server always agree, and every game ends
+- [ ] The user plays it and agrees
 
 ## Later, not in v1
 
@@ -444,3 +469,4 @@ Newest last. One entry per session: date, what changed, what is proven, what is 
 - 2026-12-29: The user merged Cycle 5. They chose Coolify on their Oracle ARM machine for the server and Netlify for the page. Designed Cycle 6.
 - 2026-12-29: Built Cycle 6 up to the deploy on `cycle-6`; see `docs/evidence/cycle-6/README.md`. Next: the user picks the server's name and deploys.
 - 2026-12-30: The user merged Cycle 6 and asked to go on before deploying. Designed, built and proved Cycle 7 on `cycle-7`; see `docs/evidence/cycle-7/README.md`. Next: the user plays it and judges the attack values. The deploy is still open.
+- 2026-12-30: The user merged Cycle 7. Designed, built and proved Cycle 8 on `cycle-8`; see `docs/evidence/cycle-8/README.md`. The rooms are now their own package. Next: the user plays it, then the merge and the deploy.

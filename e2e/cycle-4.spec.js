@@ -79,7 +79,7 @@ test.describe("with two-minute games", () => {
 
   test("leaving during a match tells the friend", async ({ visit }) => {
     const { ada, bob } = await bothPlaying(visit);
-    await bob.close();
+    await bob.evaluate(() => { location.hash = ""; });
     await expect(ada.locator("#status")).toHaveText("Your friend left the game.");
     await expect(ada.locator("#banner")).toBeHidden();
   });

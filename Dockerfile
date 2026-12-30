@@ -15,7 +15,9 @@ COPY workspace.blood package.lock ./
 COPY core core
 COPY protocol protocol
 COPY client client
+COPY rooms rooms
 COPY server server
+COPY trial trial
 RUN mkdir build \
  && /opt/blood/blood build client --release --target wasm32-unknown-unknown --emit cdylib -o build/client.wasm \
  && /opt/blood/blood build server.main --release --target "$(uname -m)-unknown-linux-musl" -o build/server

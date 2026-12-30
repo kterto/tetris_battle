@@ -4,5 +4,7 @@
 !core
 !protocol
 !client
+!rooms
 !server
+!trial
 !web

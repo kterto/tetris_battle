@@ -1,6 +1,6 @@
-namespace server
+namespace rooms
 
-priv fn fresh(n: u64) -> Fresh { Fresh { now_ms: 0, code: n, first: 11, second: 22 } }
+priv fn fresh(n: u64) -> Fresh { Fresh { now_ms: 0, code: n, first: 11, second: 22, token: 9 } }
 
 /// Rooms fill at time 0. Moves arrive one second after the countdown.
 priv fn send(mut l: Lobby, from: u64, m: protocol.FromClient) -> Vec<Letter> {
@@ -14,7 +14,7 @@ priv fn send_at(mut l: Lobby, now_ms: u64, from: u64, m: protocol.FromClient) ->
 /// Connections 1 and 2 in one room, and its code.
 priv fn pair(mut l: Lobby) -> str {
     let made = send(mut l, 1, .Create)
-    let code = if made.len() == 1 && made[0].message is .Seated { seat: _, code } { code.clone() } else { "" }
+    let code = if made.len() == 1 && made[0].message is .Seated { seat: _, code, token: _ } { code.clone() } else { "" }
     let _ = send(mut l, 2, .Join(code.clone()))
     code
 }
@@ -44,10 +44,10 @@ test "creating a room gives seat 0 and a code that can be typed" {
 test "joining starts the game for both, with one seed each" {
     let l = Lobby.new()
     let made = send(mut l, 1, .Create)
-    let assert .Seated { seat: 0, code } = made[0].message
+    let assert .Seated { seat: 0, code, .. } = made[0].message
     let got = send(mut l, 2, .Join(code.clone()))
     let want: Vec<Letter> = [
-        Letter { to: 2, message: .Seated { seat: 1, code: code.clone() } },
+        Letter { to: 2, message: .Seated { seat: 1, code: code.clone(), token: 9 } },
         Letter { to: 1, message: .Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 11, second: 22 } } },
         Letter { to: 2, message: .Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 11, second: 22 } } },
     ]
@@ -109,7 +109,7 @@ test "junk, and moves without a game, are refused" {
 test "a player cannot sit twice" {
     let l = Lobby.new()
     let made = send(mut l, 1, .Create)
-    let assert .Seated { seat: 0, code } = made[0].message
+    let assert .Seated { seat: 0, code, .. } = made[0].message
     assert send(mut l, 1, .Join(code.clone())) == refused(1, .BadMessage)
     assert send(mut l, 1, .Create) == refused(1, .BadMessage)
 }
@@ -204,8 +204,6 @@ test "two attacks have to be accepted in order" {
     assert cheated(send(mut l, 2, .Played(report(mut core.Board.new(22), [hit(1, 2), hit(1, 4)]))))
 }
 
-priv const LATE: [Letter; 2] = [Letter { to: 1, message: .Refused(.TooLate) }, Letter { to: 2, message: .Refused(.TooLate) }]
-
 /// A report from a player who does nothing, up to where the game is at `now_ms`.
 priv fn up_to(mut b: core.Board, now_ms: u64) -> protocol.Log {
     let upto = ((now_ms - 3_000) * 60 / 1000).to_u32()
@@ -213,40 +211,18 @@ priv fn up_to(mut b: core.Board, now_ms: u64) -> protocol.Log {
     protocol.Log { game: 1, upto: if ok { upto } else { 0 }, hash: b.hash(), events: [] }
 }
 
-test "an attack has to be accepted within ten seconds" {
-    let l = Lobby.new()
-    let code = pair(mut l)
-    let a = loaded(mut l, code, 0)
-    let b = core.Board.new(22)
-    assert send(mut l, 1, .Played(report(mut a, [drops(0)]))).len() == 2
-    for second in 5..=14u64 {
-        assert send_at(mut l, second * 1000, 1, .Played(up_to(mut a, second * 1000))).len() == 1
-        assert send_at(mut l, second * 1000, 2, .Played(up_to(mut b, second * 1000))).len() == 1
-    }
-    assert send_at(mut l, 14_100, 2, .Played(up_to(mut b, 14_100))) == LATE
-}
-
-test "a silent player is noticed by the other one's reports" {
-    let l = Lobby.new()
-    let _ = pair(mut l)
-    let b = core.Board.new(11)
-    for second in 4..=13u64 { assert send_at(mut l, second * 1000, 1, .Played(up_to(mut b, second * 1000))).len() == 1 }
-    assert send_at(mut l, 13_100, 1, .Played(up_to(mut b, 13_100))) == LATE
-    assert send_at(mut l, 13_200, 2, .Played(up_to(mut core.Board.new(22), 13_000))).len() == 0
-}
-
 test "a player in slow motion falls too far behind" {
     let l = Lobby.new()
     let _ = pair(mut l)
     let b = core.Board.new(11)
     let friend = core.Board.new(22)
-    let refused_at: u64 = 0
+    let paused_at: u64 = 0
     for second in 4..40u64 {
-        let got = send_at(mut l, second * 1000, 1, .Played(up_to(mut b, 3_000 + (second - 3) * 500)))
-        let theirs = send_at(mut l, second * 1000, 2, .Played(up_to(mut friend, second * 1000)))
-        if (got == LATE || theirs == LATE) && refused_at == 0 { refused_at = second }
+        let _ = send_at(mut l, second * 1000, 1, .Played(up_to(mut b, 3_000 + (second - 3) * 500)))
+        let _ = send_at(mut l, second * 1000, 2, .Played(up_to(mut friend, second * 1000)))
+        if l.sweep(second * 1000).len() > 0 && paused_at == 0 { paused_at = second }
     }
-    assert refused_at == 24
+    assert paused_at == 24
 }
 
 test "a player who catches up after nine seconds plays on" {
@@ -259,6 +235,7 @@ test "a player who catches up after nine seconds plays on" {
         assert send_at(mut l, 13_000, 2, .Played(up_to(mut b, step))).len() == 1
         step += 50
     }
+    assert l.sweep(13_000).len() == 0
 }
 
 test "nobody can play faster than the clock" {
@@ -289,7 +266,7 @@ test "a full server refuses new rooms until one closes" {
 test "a full server still lets friends into rooms that exist" {
     let l = Lobby.new()
     let first = send(mut l, 1, .Create)
-    let assert .Seated { seat: 0, code } = first[0].message
+    let assert .Seated { seat: 0, code, .. } = first[0].message
     for who in 2..=MAX_ROOMS { let _ = send(mut l, who, .Create) }
     assert send(mut l, 9_000, .Join(code.clone())).len() == 3
 }
@@ -297,7 +274,7 @@ test "a full server still lets friends into rooms that exist" {
 test "a room closes when no friend comes for half an hour" {
     let l = Lobby.new()
     let made = send_at(mut l, 5_000, 1, .Create)
-    let assert .Seated { seat: 0, code } = made[0].message
+    let assert .Seated { seat: 0, code, .. } = made[0].message
     assert l.sweep(5_000 + HALF_AN_HOUR).len() == 0
     assert l.sweep(5_001 + HALF_AN_HOUR) == refused(1, .Expired)
     assert send(mut l, 2, .Join(code.clone())) == refused(2, .UnknownRoom)
@@ -308,6 +285,12 @@ test "a game in which both players went silent closes" {
     let l = Lobby.new()
     let _ = pair(mut l)
     assert l.sweep(13_000).len() == 0
-    assert l.sweep(13_100) == LATE
-    assert l.sweep(13_200).len() == 0
+    let got = l.sweep(13_100)
+    for who in 1..=2u64 {
+        let told = false
+        for m in got { if m == (Letter { to: who, message: .Refused(.TooLate) }) { told = true } }
+        assert told
+    }
+    assert l.sweep(43_000).len() == 0 && l.rooms.len() == 1
+    assert l.sweep(43_100).len() == 0 && l.rooms.len() == 0
 }

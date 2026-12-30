@@ -1,0 +1,11 @@
+/// Tests only: the real rooms and two real pages, joined by a simulated bad network.
+Package {
+    name: "trial"
+    caps: []
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "protocol", caps: [] }
+        Dep { name: "client", caps: [] }
+        Dep { name: "rooms", caps: [] }
+    ]
+}
