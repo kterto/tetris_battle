@@ -148,6 +148,8 @@ test "the view names the last clear on both boards" {
     s.boards[1].last_clear = core.Clear { rows: 4, spin: false, again: false, perfect: true }
     let v = view(s)
     assert v.view_of()[OURS + CLEAR] == 2 + SPIN + AGAIN && v.view_of()[THEIRS + CLEAR] == 4 + PERFECT
+    s.boards[1].last_clear = core.Clear { rows: 1, spin: true, again: false, perfect: false }
+    assert view(s).view_of()[THEIRS + CLEAR] == 1 + SPIN
     // Bombs can remove more rows than four.
     s.boards[0].last_clear.rows = 19
     assert view(s).view_of()[OURS + CLEAR] == 4 + SPIN + AGAIN
