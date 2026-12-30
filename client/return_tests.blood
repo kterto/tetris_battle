@@ -1,0 +1,259 @@
+/// Losing contact, waiting, and coming back.
+namespace client
+
+priv const DEAL: protocol.Deal = protocol.Deal { game: 1, first: 11, second: 22 }
+
+/// What the server sends to a returning player of seat 0.
+priv fn welcome(mut s: Session, ours: core.Board, our_past: [core.PlayerEvent], theirs: core.Board, their_past: [core.PlayerEvent]) {
+    s.receive(.Restore { ticks: core.GAME_TICKS, deal: DEAL, wins: [2, 1] })
+    let past = our_past.to_vec()
+    while past.len() > 0 {
+        let n = std.num.min(past.len(), protocol.MAX_EVENTS)
+        s.receive(.Past { seat: 0, events: past[..n].to_vec() })
+        past = past[n..].to_vec()
+    }
+    if their_past.len() > 0 { s.receive(.Past { seat: 1, events: their_past.to_vec() }) }
+    s.receive(.Seated { seat: 0, code: "ABC234", token: 77 })
+    s.receive(.Restored([protocol.Mark { upto: ours.tick, hash: ours.hash() }, protocol.Mark { upto: theirs.tick, hash: theirs.hash() }]))
+}
+
+priv fn did(tick: u32, action: core.Action) -> core.PlayerEvent { core.PlayerEvent { tick, what: .Did(action) } }
+
+priv fn after(seed: u64, events: [core.PlayerEvent], upto: u32) -> core.Board {
+    let b = core.Board.new(seed)
+    assert (try b.replay(events, upto)).is_ok()
+    b
+}
+
+/// Plays the reports of `s` on `b`, which has everything before them. Returns the attacks they accept.
+priv fn deliver(mut s: Session, mut b: core.Board) -> u64 {
+    let hits: u64 = 0
+    while s.next_out() is .Some(m) {
+        if m is .Played(log) {
+            assert (try b.replay(log.events, log.upto)).is_ok()
+            assert b.hash() == log.hash
+            for e in log.events { if e.what is .Attacked(_) { hits += 1 } }
+        }
+    }
+    hits
+}
+
+test "a friend who is away stops our game and gets our last moves first" {
+    let s = playing(0)
+    s.run(16_667)
+    s.press(.Left)
+    s.receive(.PeerAway(30))
+    assert s.phase == .Paused && s.friend_away
+    let b = core.Board.new(11)
+    let _ = deliver(mut s, mut b)
+    assert b == s.boards[0]
+    s.press(.HardDrop)
+    s.run(5 * SECOND)
+    assert s.boards[0].tick == 1 && s.boards[0].locks == 0 && s.next_out() is .None
+    assert s.countdown == 25 * core.TICKS_PER_SECOND
+    s.run(40 * SECOND)
+    assert s.countdown == 0 && s.phase == .Paused
+}
+
+test "when the friend is back, a countdown starts and play goes on from the same tick" {
+    let s = playing(0)
+    s.run(SECOND)
+    let tick = s.boards[0].tick
+    s.receive(.PeerAway(30))
+    s.receive(.PeerHere)
+    assert s.phase == .Countdown && s.countdown == core.COUNTDOWN_TICKS && !s.friend_away
+    s.run(3 * SECOND)
+    assert s.phase == .Playing && s.boards[0].tick == tick
+    s.run(SECOND)
+    assert s.boards[0].tick == tick + 60
+}
+
+test "a pause during the first countdown starts it again" {
+    let s = started(0)
+    s.run(SECOND)
+    s.receive(.PeerAway(30))
+    assert s.phase == .Paused
+    s.receive(.PeerHere)
+    assert s.phase == .Countdown && s.countdown == core.COUNTDOWN_TICKS
+}
+
+test "a refreshed page shows the boards the server knows" {
+    let mine: Vec<core.PlayerEvent> = [did(0, .Left), did(3, .HardDrop), did(9, .Hold)]
+    let ours = after(11, mine, 21)
+    let theirs = after(22, [did(5, .HardDrop)], 30)
+    let s = Session.new()
+    welcome(mut s, ours, mine, theirs, [did(5, .HardDrop)])
+    assert s.boards[0] == ours && s.boards[1] == theirs && !s.broken
+    assert s.wins == [2, 1] && s.code == "ABC234" && s.game == 1
+    assert s.phase == .Paused && s.cues() == 0
+    s.receive(.PeerHere)
+    s.run(3 * SECOND)
+    s.run(50_001)
+    let b = ours.clone()
+    let _ = deliver(mut s, mut b)
+    assert b == s.boards[0] && b.tick == 24
+}
+
+test "wins are told from our side after a return too" {
+    let s = Session.new()
+    s.receive(.Restore { ticks: 600, deal: DEAL, wins: [2, 1] })
+    s.receive(.Seated { seat: 1, code: "ABC234", token: 77 })
+    let marks = [protocol.Mark { upto: 0, hash: core.Board.new(11).hash() }, protocol.Mark { upto: 0, hash: core.Board.new(22).hash() }]
+    s.receive(.Restored(marks))
+    assert s.wins == [1, 2] && s.limit == 600 && !s.broken
+    assert s.boards[0] == core.Board.new(22)
+}
+
+test "a restored board that does not add up is noticed" {
+    let s = Session.new()
+    let wrong = after(11, [did(0, .Left)], 5)
+    welcome(mut s, wrong, [did(0, .Right)], core.Board.new(22), [])
+    assert s.broken
+}
+
+test "a page that was only cut off loses nothing" {
+    let s = playing(0)
+    s.run(16_667)
+    s.press(.Left)
+    s.run(33_334)
+    // This much arrived. The rest was made while the connection was dead.
+    let known = core.Board.new(11)
+    let _ = deliver(mut s, mut known)
+    let past: Vec<core.PlayerEvent> = [did(1, .Left)]
+    for _ in 0..200u64 {
+        s.press(.Right)
+        s.press(.Left)
+        s.run(16_667)
+    }
+    s.press(.HardDrop)
+    let mine = s.boards[0].clone()
+    s.cut()
+    assert s.phase == .Cut
+    s.run(9 * SECOND)
+    assert s.boards[0] == mine
+    let theirs = after(22, [], 200)
+    welcome(mut s, known, past, theirs, [])
+    assert s.boards[0] == mine && s.boards[1] == theirs && !s.broken
+    let _ = deliver(mut s, mut known)
+    assert known == mine
+}
+
+test "attacks accepted while cut off are not counted twice" {
+    let s = playing(0)
+    s.receive(.Attacked(2))
+    s.receive(.Attacked(3))
+    s.cut()
+    // The server knows of neither, so it sends both again, and one that is new.
+    welcome(mut s, core.Board.new(11), [], core.Board.new(22), [])
+    for lines in [2u16, 3, 4] { s.receive(.Attacked(lines)) }
+    assert s.boards[0].waiting == 9
+    let known = core.Board.new(11)
+    s.receive(.PeerHere)
+    s.run(4 * SECOND)
+    assert deliver(mut s, mut known) == 3 && known == s.boards[0]
+}
+
+test "attacks the server knows were accepted are not skipped later" {
+    let s = playing(0)
+    s.receive(.Attacked(2))
+    let hit = core.PlayerEvent { tick: 0, what: .Attacked(2) }
+    s.cut()
+    welcome(mut s, after(11, [hit], 0), [hit], core.Board.new(22), [])
+    s.receive(.Attacked(3))
+    assert s.boards[0].waiting == 5
+}
+
+test "what happened in the game before is not added to a new one" {
+    let s = playing(0)
+    s.press(.HardDrop)
+    s.cut()
+    s.receive(.Restore { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 2, ..DEAL }, wins: [0, 0] })
+    s.receive(.Seated { seat: 0, code: "ABC234", token: 77 })
+    s.receive(.Restored([protocol.Mark { upto: 0, hash: core.Board.new(11).hash() }, protocol.Mark { upto: 0, hash: core.Board.new(22).hash() }]))
+    assert s.boards[0].locks == 0 && s.game == 2 && s.next_out() is .None
+}
+
+test "a second cut before the server has everything still loses nothing" {
+    let s = playing(0)
+    s.press(.HardDrop)
+    s.run(SECOND)
+    let mine = s.boards[0].clone()
+    for _ in 0..2u64 {
+        s.cut()
+        welcome(mut s, core.Board.new(11), [], core.Board.new(22), [])
+        assert s.boards[0] == mine
+    }
+    // And one that comes in the middle of the server's answer.
+    s.cut()
+    s.receive(.Restore { ticks: core.GAME_TICKS, deal: DEAL, wins: [0, 0] })
+    s.cut()
+    welcome(mut s, core.Board.new(11), [], core.Board.new(22), [])
+    let known = core.Board.new(11)
+    let _ = deliver(mut s, mut known)
+    assert known == mine
+}
+
+test "returning to a finished game shows its result" {
+    let s = Session.new()
+    welcome(mut s, core.Board.new(11), [], core.Board.new(22), [])
+    let none = core.Score { kos: 0, sent: 0 }
+    s.receive(.GameOver { winner: .Some(1), scores: [none, none], wins: [2, 2], forfeit: true })
+    s.receive(.RematchAsked)
+    s.receive(.PeerHere)
+    assert s.phase == .GameOver && s.wins == [2, 2] && s.friend_asked
+    let assert .Some(r) = s.result
+    assert r.outcome == .Lost && r.forfeit
+}
+
+test "a friend who is away after the game does not hide the result" {
+    let s = playing(0)
+    let none = core.Score { kos: 0, sent: 0 }
+    s.receive(.GameOver { winner: .None, scores: [none, none], wins: [0, 0], forfeit: false })
+    s.receive(.PeerAway(30))
+    assert s.phase == .GameOver && s.friend_away
+    s.receive(.PeerHere)
+    assert s.phase == .GameOver && !s.friend_away
+    s.receive(.PeerAway(30))
+    s.receive(.Start { ticks: 600, deal: DEAL })
+    assert s.phase == .Countdown && !s.friend_away
+}
+
+test "being told we were silent cuts us off, but keeps the seat" {
+    let s = playing(0)
+    s.receive(.Refused(.TooLate))
+    assert s.phase == .Cut && s.ticket() is .Some(_)
+    s.receive(.Refused(.Elsewhere))
+    assert s.phase == .Refused(.Elsewhere)
+}
+
+test "only a seated player has a ticket back" {
+    let s = Session.new()
+    assert s.ticket() is .None
+    s.cut()
+    assert s.phase == .Idle
+    s.receive(.Seated { seat: 1, code: "ABC234", token: 77 })
+    assert s.ticket() == .Some(.Return { code: "ABC234", token: 77 })
+    s.cut()
+    assert s.phase == .Cut
+    s.receive(.Seated { seat: 1, code: "ABC234", token: 77 })
+    assert s.phase == .Waiting
+}
+
+test "a beat changes nothing" {
+    let s = playing(0)
+    s.receive(.Beat)
+    assert s.phase == .Playing && s.next_out() is .None
+}
+
+test "the view tells that the friend is away, how long we wait, and a forfeit" {
+    let s = playing(0)
+    s.receive(.PeerAway(30))
+    s.run(SECOND)
+    let v = view(s)
+    assert v.view_of()[0] == 8 && v.view_of()[2] == 29 && v.view_of()[MATCH + AWAY] == 1
+    let none = core.Score { kos: 0, sent: 0 }
+    s.receive(.GameOver { winner: .Some(0), scores: [none, none], wins: [1, 0], forfeit: true })
+    assert view(s).view_of()[MATCH + REASON] == 4 && view(s).len() == VIEW_LEN
+    s.cut()
+    assert view(s).view_of()[0] == 7
+}

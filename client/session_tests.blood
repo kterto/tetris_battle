@@ -4,7 +4,7 @@ priv const SECOND: u32 = 1_000_000
 
 priv fn started(seat: u8) -> Session {
     let s = Session.new()
-    s.receive(.Seated { seat, code: "ABC234" })
+    s.receive(.Seated { seat, code: "ABC234", token: 77 })
     s.receive(.Start { ticks: core.GAME_TICKS, deal: protocol.Deal { game: 1, first: 11, second: 22 } })
     s
 }
@@ -49,7 +49,7 @@ priv fn relay(mut from: Session, mut to: Session) -> u64 {
 test "a seat means waiting for the other player" {
     let s = Session.new()
     assert s.phase == .Idle
-    s.receive(.Seated { seat: 0, code: "ABC234" })
+    s.receive(.Seated { seat: 0, code: "ABC234", token: 77 })
     assert s.phase == .Waiting && s.code == "ABC234"
 }
 
@@ -217,7 +217,7 @@ priv const FINAL: [core.Score; 2] = [core.Score { kos: 5, sent: 9 }, core.Score 
 
 test "the game stops at the limit, while empty reports go on" {
     let s = Session.new()
-    s.receive(.Seated { seat: 0, code: "ABC234" })
+    s.receive(.Seated { seat: 0, code: "ABC234", token: 77 })
     s.receive(.Start { ticks: 60, deal: deal(1) })
     s.run(4 * SECOND)
     assert s.boards[0].tick == 60 && s.phase == .Playing
@@ -241,7 +241,7 @@ test "a result stays with the finished boards until both want another game" {
     let s = playing(0)
     s.press(.HardDrop)
     let old = s.boards[0].clone()
-    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL, wins: [0, 0], forfeit: false })
     s.press(.HardDrop)
     s.run(60 * SECOND)
     assert s.phase == .GameOver && s.boards[0] == old
@@ -262,16 +262,16 @@ test "the last keys of a game do not count in the next one" {
     let s = playing(0)
     while s.next_out().is_some() {}
     s.press(.Left)
-    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL, wins: [0, 0], forfeit: false })
     s.receive(.Start { ticks: 7_200, deal: deal(2) })
     s.run(4 * SECOND)
     assert s.next_out() is .Some(.Played(log)) && log.game == 2 && log.events.is_empty()
 }
 
-test "the match counts the games each player won, without an end" {
+test "the games won come from the server, and are told from our side" {
     let s = playing(1)
     for (winner, want) in [(Option.Some(1u8), [1u16, 0u16]), (.Some(0), [1, 1]), (.None, [1, 1]), (.Some(1), [2, 1]), (.Some(1), [3, 1])] {
-        s.receive(.GameOver { winner, scores: FINAL })
+        s.receive(.GameOver { winner, scores: FINAL, wins: [want[1], want[0]], forfeit: false })
         assert s.phase == .GameOver && s.wins == want
         s.receive(.Start { ticks: 7_200, deal: deal(2) })
         assert s.phase == .Countdown && s.wins == want
@@ -281,22 +281,20 @@ test "the match counts the games each player won, without an end" {
 test "the result is told from our side" {
     for seat in 0..2u8 {
         let s = playing(seat)
-        s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+        s.receive(.GameOver { winner: .Some(0), scores: FINAL, wins: [0, 0], forfeit: false })
         assert s.result is .Some(r) && r.outcome == (if seat == 0 { Outcome.Won } else { Outcome.Lost })
         assert s.result is .Some(r) && r.scores[seat.to_u64()] == FINAL[0]
-        assert s.wins[seat.to_u64()] == 1 && s.wins[1 - seat.to_u64()] == 0
     }
     let s = playing(0)
-    s.receive(.GameOver { winner: .None, scores: FINAL })
+    s.receive(.GameOver { winner: .None, scores: FINAL, wins: [0, 0], forfeit: false })
     assert s.result is .Some(r) && r.outcome == .Tied
-    assert s.wins == [0, 0]
 }
 
 test "reports from the game before do not touch the new boards" {
     let a = playing(0)
     let b = playing(1)
     b.run(SECOND)
-    a.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    a.receive(.GameOver { winner: .Some(0), scores: FINAL, wins: [0, 0], forfeit: false })
     a.receive(.Start { ticks: 7_200, deal: deal(2) })
     let _ = relay(mut b, mut a)
     assert !a.broken && a.boards[1].tick == 0
@@ -353,7 +351,7 @@ test "clears, lines sent and knock-outs have their own cues" {
 test "a new game starts without cues" {
     let s = playing(0)
     s.press(.HardDrop)
-    s.receive(.GameOver { winner: .Some(0), scores: FINAL })
+    s.receive(.GameOver { winner: .Some(0), scores: FINAL, wins: [0, 0], forfeit: false })
     s.receive(.Start { ticks: 7_200, deal: deal(2) })
     assert s.cues() == 0
     let none = Session.new()

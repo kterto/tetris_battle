@@ -1,0 +1,321 @@
+/// Losing contact, waiting, and coming back.
+namespace server
+
+priv const HERE: u64 = 1
+priv const FRIEND: u64 = 2
+/// Connection numbers a returning player may get.
+priv const NEW: u64 = 7
+priv const NEWER: u64 = 8
+
+priv fn letter(to: u64, move message: protocol.FromServer) -> Letter { Letter { to, message } }
+
+priv fn say(mut l: Lobby, now_ms: u64, from: u64, m: protocol.FromClient, token: u64 = 0) -> Vec<Letter> {
+    l.receive(from, m.encode(), Fresh { now_ms, code: 5, first: 11, second: 22, token })
+}
+
+/// Connections 1 and 2 in a game that began at time 0, with tokens 101 and 102.
+priv fn game() -> (Lobby, str) {
+    let l = Lobby.new()
+    let made = say(mut l, 0, HERE, .Create, 101)
+    let code = if made[0].message is .Seated { seat: _, code, token: _ } { code.clone() } else { "" }
+    let _ = say(mut l, 0, FRIEND, .Join(code.clone()), 102)
+    (l, code)
+}
+
+/// A report from a player who drops pieces at these ticks and stops at `upto`.
+priv fn log_to(mut b: core.Board, upto: u32, drops_at: [u32]) -> protocol.Log {
+    let events: Vec<core.PlayerEvent> = []
+    for tick in drops_at { events.push(drops(tick)) }
+    let ok = try { b.replay(events, upto)?; true } catch { core.BadLog {} => false }
+    protocol.Log { game: 1, upto: if ok { upto } else { 0 }, hash: b.hash(), events }
+}
+
+priv fn away(got: [Letter], to: u64) -> Option<u8> {
+    for m in got { if m.to == to && m.message is .PeerAway(seconds) { return .Some(seconds) } }
+    .None
+}
+
+priv fn has(got: [Letter], to: u64, message: protocol.FromServer) -> bool {
+    for m in got { if m.to == to && m.message == message { return true } }
+    false
+}
+
+test "each player gets their own token" {
+    let l = Lobby.new()
+    let made = say(mut l, 0, HERE, .Create, 101)
+    let assert .Seated { seat: 0, code, token: 101 } = made[0].message
+    let joined = say(mut l, 0, FRIEND, .Join(code.clone()), 102)
+    assert joined[0] == letter(FRIEND, .Seated { seat: 1, code: code.clone(), token: 102 })
+    for m in joined { assert m.to != HERE || !(m.message is .Seated { .. }) }
+}
+
+test "a lost connection makes the friend wait, with thirty seconds on the clock" {
+    let (l, _) = game()
+    assert l.lose(HERE, 5_000) == [letter(FRIEND, .PeerAway(30))]
+    assert l.sweep(34_900).len() == 0
+}
+
+test "the link without the token never takes a seat" {
+    let (l, code) = game()
+    let _ = l.lose(HERE, 5_000)
+    assert say(mut l, 6_000, NEW, .Join(code.clone())) == refused(NEW, .RoomFull)
+    assert say(mut l, 6_000, NEW, .Return { code: code.clone(), token: 103 }) == refused(NEW, .UnknownRoom)
+    assert say(mut l, 6_000, NEW, .Return { code: "ZZZZZZ", token: 101 }) == refused(NEW, .UnknownRoom)
+    assert has(say(mut l, 6_000, NEW, .Return { code, token: 101 }), FRIEND, .PeerHere)
+}
+
+test "a returning player gets both logs, where they end, and the attacks still owed" {
+    let (l, code) = game()
+    let ours = loaded(mut l, code, 0)
+    let theirs = core.Board.new(22)
+    let first = log_to(mut theirs, 30, [0, 9, 10])
+    let _ = say(mut l, 4_000, FRIEND, .Played(first.clone()))
+    // Our four lines are on their way when the friend's connection ends.
+    let four = log_to(mut ours, 33, [0])
+    assert has(say(mut l, 4_000, HERE, .Played(four.clone())), FRIEND, .Attacked(4))
+    let _ = l.lose(FRIEND, 4_100)
+    let got = say(mut l, 6_000, NEW, .Return { code: code.clone(), token: 102 })
+    let deal = protocol.Deal { game: 1, first: 11, second: 22 }
+    assert got == [
+        letter(NEW, .Restore { ticks: core.GAME_TICKS, deal, wins: [0, 0] }),
+        letter(NEW, .Past { seat: 0, events: four.events.clone() }),
+        letter(NEW, .Past { seat: 1, events: first.events.clone() }),
+        letter(NEW, .Seated { seat: 1, code: code.clone(), token: 102 }),
+        letter(NEW, .Restored([protocol.Mark { upto: 33, hash: four.hash }, protocol.Mark { upto: 30, hash: first.hash }])),
+        letter(NEW, .Attacked(4)),
+        letter(HERE, .PeerHere),
+        letter(NEW, .PeerHere),
+    ]
+}
+
+test "a long log comes back in pieces that fit a message" {
+    let (l, code) = game()
+    let b = core.Board.new(11)
+    let sent: Vec<core.PlayerEvent> = []
+    for i in 0..3u32 {
+        let events: Vec<core.PlayerEvent> = []
+        for _ in 0..200u64 { events.push(core.PlayerEvent { tick: i * 3, what: .Did(.Left) }) }
+        assert (try b.replay(events, i * 3 + 3)).is_ok()
+        assert say(mut l, 4_000, HERE, .Played(protocol.Log { game: 1, upto: i * 3 + 3, hash: b.hash(), events: events.clone() })).len() == 1
+        sent.append_move(events)
+    }
+    let _ = l.lose(HERE, 5_000)
+    let back: Vec<core.PlayerEvent> = []
+    for m in say(mut l, 6_000, NEW, .Return { code, token: 101 }) {
+        if m.message is .Past { seat: 0, events } {
+            assert events.len() <= protocol.MAX_EVENTS
+            for e in events { back.push(e) }
+        }
+    }
+    assert back == sent
+}
+
+test "a log that never stops growing is refused" {
+    let (l, _) = game()
+    let b = core.Board.new(11)
+    let taken: u64 = 0
+    while true {
+        let events: Vec<core.PlayerEvent> = []
+        for _ in 0..250u64 { events.push(core.PlayerEvent { tick: 0, what: .Did(.Left) }) }
+        for e in events { if e.what is .Did(a) { b.apply(a) } }
+        let got = say(mut l, 4_000, HERE, .Played(protocol.Log { game: 1, upto: 0, hash: b.hash(), events }))
+        if got[0].message is .Refused(_) { break }
+        taken += 250
+        assert taken <= MAX_PAST
+    }
+    assert taken == MAX_PAST
+}
+
+test "the game goes on from the same ticks after a countdown" {
+    let (l, code) = game()
+    let ours = core.Board.new(11)
+    let theirs = core.Board.new(22)
+    let _ = say(mut l, 8_000, HERE, .Played(log_to(mut ours, 300, [])))
+    let _ = say(mut l, 8_000, FRIEND, .Played(log_to(mut theirs, 290, [])))
+    let _ = l.lose(HERE, 8_000)
+    let _ = say(mut l, 33_000, NEW, .Return { code, token: 101 })
+    // Three seconds of countdown, then ten of being late, after 25 seconds of waiting.
+    assert l.sweep(45_900).len() == 0
+    assert say(mut l, 46_000, NEW, .Played(log_to(mut ours, 303, []))) == [letter(FRIEND, .PeerPlayed(log_to(mut ours, 303, [])))]
+    assert say(mut l, 46_000, FRIEND, .Played(log_to(mut theirs, 293, []))).len() == 1
+    assert l.sweep(46_000).len() == 0
+    assert l.sweep(46_200).len() > 0
+}
+
+test "moves the friend made before hearing of the pause still count" {
+    let (l, _) = game()
+    let theirs = core.Board.new(22)
+    let _ = l.lose(HERE, 4_000)
+    // Their connection was slow, so they played on for four more seconds.
+    assert say(mut l, 8_000, FRIEND, .Played(log_to(mut theirs, 290, [100]))).len() == 0
+    assert say(mut l, 8_000, FRIEND, .Played(log_to(mut theirs, 400, []))) == refused(FRIEND, .BadMessage)
+}
+
+test "thirty seconds away loses the game, and the room stays" {
+    let (l, code) = game()
+    let _ = l.lose(HERE, 5_000)
+    let got = l.sweep(35_000)
+    let none = core.Score { kos: 0, sent: 0 }
+    let over: protocol.FromServer = .GameOver { winner: .Some(1), scores: [none, none], wins: [0, 1], forfeit: true }
+    assert got == [letter(FRIEND, over.clone())]
+    assert l.sweep(36_000).len() == 0
+    // Too late for that game, but not for the next one.
+    assert say(mut l, 40_000, FRIEND, .Rematch).len() == 0
+    let back = say(mut l, 60_000, NEW, .Return { code, token: 101 })
+    assert has(back, NEW, over) && has(back, NEW, .RematchAsked) && has(back, FRIEND, .PeerHere)
+    let deal = protocol.Deal { game: 2, first: 11, second: 22 }
+    assert has(say(mut l, 61_000, NEW, .Rematch), FRIEND, .Start { ticks: core.GAME_TICKS, deal })
+}
+
+test "time away adds up within a game, and starts again in the next" {
+    let (l, code) = game()
+    let _ = l.lose(HERE, 1_000)
+    let _ = say(mut l, 21_000, NEW, .Return { code: code.clone(), token: 101 })
+    assert l.lose(NEW, 22_000) == [letter(FRIEND, .PeerAway(10))]
+    assert l.sweep(31_900).len() == 0
+    assert l.sweep(32_000)[0].message is .GameOver { winner: .Some(1), .. }
+    let _ = say(mut l, 40_000, NEWER, .Return { code, token: 101 })
+    let _ = say(mut l, 41_000, NEWER, .Rematch)
+    let _ = say(mut l, 41_000, FRIEND, .Rematch)
+    assert l.lose(NEWER, 42_000) == [letter(FRIEND, .PeerAway(30))]
+}
+
+test "ten silent seconds count as away" {
+    let (l, code) = game()
+    let ours = core.Board.new(11)
+    let theirs = core.Board.new(22)
+    let _ = say(mut l, 4_000, HERE, .Played(log_to(mut ours, 60, [])))
+    let _ = say(mut l, 13_900, FRIEND, .Played(log_to(mut theirs, 650, [])))
+    assert l.sweep(14_000).len() == 0
+    assert l.sweep(14_100) == [letter(FRIEND, .PeerAway(20)), letter(HERE, .Refused(.TooLate))]
+    // The old connection has no seat any more, and the token still works.
+    assert say(mut l, 14_200, HERE, .Played(log_to(mut ours, 600, []))).len() == 0
+    assert has(say(mut l, 15_000, NEW, .Return { code, token: 101 }), FRIEND, .PeerHere)
+}
+
+test "a player who goes silent again and again loses" {
+    let (l, code) = game()
+    let theirs = core.Board.new(22)
+    let who = HERE
+    let now: u64 = 0
+    let paused: u64 = 0
+    let lost = false
+    while !lost {
+        now += 1_000
+        assert now < 60_000
+        let tick = std.num.min(theirs.tick + 60, 7_200)
+        if now >= 4_000 && paused == 0 { let _ = say(mut l, now, FRIEND, .Played(log_to(mut theirs, tick, []))) }
+        for m in l.sweep(now) {
+            if m.message is .PeerAway(_) { paused += 1 }
+            if m.message is .GameOver { winner: .Some(1), .. } { lost = true }
+        }
+        if paused > 0 && !lost {
+            who += 10
+            for m in say(mut l, now, who, .Return { code: code.clone(), token: 101 }) {
+                if m.message is .GameOver { winner: .Some(1), .. } { lost = true }
+            }
+            paused = 0
+        }
+    }
+    assert who == HERE + 30
+}
+
+test "reporting on without accepting an attack is cheating, not a bad connection" {
+    let (l, code) = game()
+    let ours = loaded(mut l, code, 0)
+    let theirs = core.Board.new(22)
+    let _ = say(mut l, 4_000, HERE, .Played(log_to(mut ours, 60, [0])))
+    for second in 5..=14u64 {
+        let tick = ((second - 3) * 60).to_u32()
+        let _ = say(mut l, second * 1_000, HERE, .Played(log_to(mut ours, tick, [])))
+        let _ = say(mut l, second * 1_000, FRIEND, .Played(log_to(mut theirs, tick, [])))
+        assert l.sweep(second * 1_000).len() == 0
+    }
+    assert l.sweep(14_100) == [letter(FRIEND, .Refused(.BadMessage)), letter(HERE, .PeerLeft)]
+}
+
+test "when both are away nobody wins, and the room closes" {
+    let (l, code) = game()
+    let _ = l.lose(HERE, 5_000)
+    assert l.lose(FRIEND, 10_000).len() == 0
+    assert l.sweep(39_900).len() == 0 && l.rooms.len() == 1
+    assert l.sweep(40_000).len() == 0 && l.rooms.len() == 0
+    assert say(mut l, 41_000, NEW, .Return { code, token: 101 }) == refused(NEW, .UnknownRoom)
+}
+
+test "the first one back waits for the other" {
+    let (l, code) = game()
+    let _ = l.lose(HERE, 5_000)
+    let _ = l.lose(FRIEND, 10_000)
+    let got = say(mut l, 12_000, NEW, .Return { code: code.clone(), token: 101 })
+    assert away(got, NEW) == .Some(28) && !has(got, NEW, .PeerHere)
+    let both = say(mut l, 13_000, NEWER, .Return { code, token: 102 })
+    assert has(both, NEW, .PeerHere) && has(both, NEWER, .PeerHere)
+}
+
+test "a seat taken over by a new connection leaves the old one without it" {
+    let (l, code) = game()
+    let got = say(mut l, 5_000, NEW, .Return { code, token: 101 })
+    assert got[0] == letter(HERE, .Refused(.Elsewhere)) && got[1] == letter(FRIEND, .PeerAway(30))
+    assert has(got, FRIEND, .PeerHere) && has(got, NEW, .PeerHere)
+    // When the old connection ends, nothing more happens.
+    assert l.lose(HERE, 6_000).len() == 0 && l.leave(HERE).len() == 0
+    assert say(mut l, 6_000, HERE, .Leave).len() == 0
+    assert l.lose(NEW, 7_000).len() == 1
+}
+
+test "a creator who refreshes before the friend comes keeps the room" {
+    let l = Lobby.new()
+    let made = say(mut l, 0, HERE, .Create, 101)
+    let assert .Seated { seat: 0, code, .. } = made[0].message
+    assert l.lose(HERE, 1_000).len() == 0
+    assert say(mut l, 2_000, NEW, .Return { code: code.clone(), token: 101 }) == [letter(NEW, .Seated { seat: 0, code: code.clone(), token: 101 })]
+    assert say(mut l, 3_000, FRIEND, .Join(code.clone()), 102).len() == 3
+}
+
+test "a friend who joins while the creator is away waits for them" {
+    let l = Lobby.new()
+    let made = say(mut l, 0, HERE, .Create, 101)
+    let assert .Seated { seat: 0, code, .. } = made[0].message
+    let _ = l.lose(HERE, 20_000)
+    assert away(say(mut l, 25_000, FRIEND, .Join(code.clone()), 102), FRIEND) == .Some(30)
+    let back = say(mut l, 40_000, NEW, .Return { code: code.clone(), token: 101 })
+    assert has(back, NEW, .PeerHere) && has(back, FRIEND, .PeerHere)
+}
+
+test "an abandoned room closes after thirty seconds" {
+    let l = Lobby.new()
+    let _ = say(mut l, 0, HERE, .Create, 101)
+    let _ = l.lose(HERE, 1_000)
+    assert l.sweep(30_900).len() == 0 && l.rooms.len() == 1
+    assert l.sweep(31_000).len() == 0 && l.rooms.len() == 0
+}
+
+test "leaving on purpose ends it at once" {
+    let (l, code) = game()
+    assert say(mut l, 5_000, HERE, .Leave) == [letter(FRIEND, .PeerLeft)]
+    assert say(mut l, 5_100, NEW, .Return { code, token: 101 }) == refused(NEW, .UnknownRoom)
+    assert say(mut l, 5_200, HERE, .Create)[0].message is .Seated { .. }
+}
+
+test "a seated player cannot return somewhere else" {
+    let (l, code) = game()
+    assert say(mut l, 5_000, FRIEND, .Return { code, token: 101 }) == refused(FRIEND, .BadMessage)
+}
+
+test "a refreshed player far behind is not thrown out again" {
+    let (l, code) = game()
+    let ours = core.Board.new(11)
+    let theirs = core.Board.new(22)
+    let _ = say(mut l, 13_000, FRIEND, .Played(log_to(mut theirs, 600, [])))
+    let _ = say(mut l, 13_000, HERE, .Played(log_to(mut ours, 30, [])))
+    let _ = l.lose(HERE, 13_000)
+    let _ = say(mut l, 14_000, NEW, .Return { code, token: 101 })
+    // From 17 seconds on both play in perfect time, nine and a half seconds apart.
+    for second in 18..40u64 {
+        let ticks = ((second - 17) * 60).to_u32()
+        let _ = say(mut l, second * 1_000, NEW, .Played(log_to(mut ours, 30 + ticks, [])))
+        let _ = say(mut l, second * 1_000, FRIEND, .Played(log_to(mut theirs, 600 + ticks, [])))
+        assert l.sweep(second * 1_000).len() == 0
+    }
+}

@@ -21,19 +21,23 @@ priv fn sample_log() -> Log {
 priv fn sample_scores() -> [core.Score; 2] { [core.Score { kos: 5, sent: 300 }, core.Score { kos: 0, sent: 65535 }] }
 
 priv fn client_samples() -> Vec<FromClient> {
-    [.Create, .Rematch, .Join("ABC234"), .Played(sample_log()), .Played(Log { game: 1, upto: 0, hash: 0, events: [] })]
+    [.Create, .Rematch, .Leave, .Join("ABC234"), .Return { code: "ABC234", token: std.u64.MAX }, .Played(sample_log()), .Played(Log { game: 1, upto: 0, hash: 0, events: [] })]
 }
 
 priv fn server_samples() -> Vec<FromServer> {
     [
-        .Seated { seat: 1, code: "ABC234" },
-        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate), .Refused(.Busy), .Refused(.Expired),
+        .Seated { seat: 1, code: "ABC234", token: 0x0123456789abcdef },
+        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate), .Refused(.Busy), .Refused(.Expired), .Refused(.Elsewhere),
         .Start { ticks: 7_200, deal: Deal { game: 255, first: std.u64.MAX, second: 7 } },
-        .GameOver { winner: .None, scores: sample_scores() },
-        .GameOver { winner: .Some(0), scores: sample_scores() },
-        .GameOver { winner: .Some(1), scores: sample_scores() },
+        .GameOver { winner: .None, scores: sample_scores(), wins: [0, 65535], forfeit: false },
+        .GameOver { winner: .Some(0), scores: sample_scores(), wins: [1, 2], forfeit: true },
+        .GameOver { winner: .Some(1), scores: sample_scores(), wins: [300, 4], forfeit: false },
         .RematchAsked,
         .PeerPlayed(sample_log()), .PeerLeft, .Attacked(1), .Attacked(65535),
+        .PeerAway(0), .PeerAway(30), .PeerHere, .Beat,
+        .Restore { ticks: 7_200, deal: Deal { game: 9, first: 1, second: std.u64.MAX }, wins: [2, 65535] },
+        .Past { seat: 1, events: sample_log().events }, .Past { seat: 0, events: [] },
+        .Restored([Mark { upto: 0, hash: std.u64.MAX }, Mark { upto: 7_200, hash: 5 }]),
     ]
 }
 
@@ -64,7 +68,7 @@ test "random bytes never crash the reader" (seed: u64, mut t: std.Tape) {
     for _ in 0..200u64 {
         let junk: Vec<u8> = []
         for _ in 0..t.pick(40) { junk.push(t.pick(256).to_u8()) }
-        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(9).to_u8() }
+        if junk.len() > 0 && t.pick(2) == 0 { junk[0] = t.pick(16).to_u8() }
         // Whatever is accepted must mean exactly one thing.
         if (try FromClient.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
         if (try FromServer.decode(junk)).ok() is .Some(m) { assert m.encode().view_of() == junk.view_of() }
@@ -97,4 +101,15 @@ test "an attack of no lines is refused" {
 test "a game of no length is refused" {
     let deal = Deal { game: 1, first: 1, second: 2 }
     assert (try FromServer.decode(FromServer.Start { ticks: 0, deal }.encode())).is_err()
+    assert (try FromServer.decode(FromServer.Restore { ticks: 0, deal, wins: [0, 0] }.encode())).is_err()
+}
+
+test "a past of a third seat is refused" {
+    assert (try FromServer.decode(FromServer.Past { seat: 2, events: [] }.encode())).is_err()
+}
+
+test "the longest piece of a past fits in the page's buffer" {
+    let events: Vec<core.PlayerEvent> = []
+    for tick in 0..MAX_EVENTS.to_u32() { events.push(core.PlayerEvent { tick, what: .Attacked(1) }) }
+    assert FromServer.Past { seat: 0, events }.encode().len() < 4096
 }

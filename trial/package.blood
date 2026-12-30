@@ -1,0 +1,12 @@
+/// Tests only: the real server rooms and two real pages, joined by a simulated bad network.
+Package {
+    name: "trial"
+    // The server package asks for these. Nothing here uses them.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "protocol", caps: [] }
+        Dep { name: "client", caps: [] }
+        Dep { name: "server", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

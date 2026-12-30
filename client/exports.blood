@@ -1,19 +1,21 @@
 /// The functions JavaScript calls. A session lives behind the number `client_new` returns.
 namespace client
 
-/// phase, refusal, whole seconds left, broken, our tick, their tick, room code, our board, their board, the match.
-pub const VIEW_LEN: u64 = 462
+/// phase, refusal, whole seconds left to wait, broken, our tick, their tick, room code, our board, their board, the match.
+pub const VIEW_LEN: u64 = 463
 pub const OURS: u64 = 18
 pub const THEIRS: u64 = 235
 pub const MATCH: u64 = 452
 /// Inside the match: game number, seconds on the clock, games we won, games the friend won, result (1 won, 2 lost, 3 tied),
-/// reason (1 five KOs, 2 more KOs, 3 more lines), who wants another game (1 us, 2 the friend, 3 both).
+/// reason (1 five KOs, 2 more KOs, 3 more lines, 4 the other one stayed away),
+/// who wants another game (1 us, 2 the friend, 3 both), whether the friend is away.
 pub const GAME: u64 = 0
 pub const CLOCK: u64 = 1
 pub const WINS: u64 = 3
 pub const RESULT: u64 = 7
 pub const REASON: u64 = 8
 pub const REMATCH: u64 = 9
+pub const AWAY: u64 = 10
 /// Inside a board: in a KO, held, five next pieces, garbage waiting, lines sent, KOs scored, pieces locked (last byte),
 /// rows the last piece removed (bits), what the last piece cleared, 200 cells.
 pub const HELD: u64 = 1
@@ -97,6 +99,23 @@ pub fn client_out(h: u64, mut out: [u8]) -> u32 {
     if next is .Some(m) { copy(m.encode(), mut out) } else { 0 }
 }
 
+/// Our connection is gone. The boards stand still until the server has let us back in.
+@export("client_cut")
+pub fn client_cut(h: u64) {
+    let _ = std.hot.try_with_box_mut<Session, ()>(h, { mut s => s.cut() })
+}
+
+/// Writes the message that takes our seat back, and returns its length, or 0 without a seat.
+@export("client_ticket")
+pub fn client_ticket(h: u64, mut out: [u8]) -> u32 {
+    let ticket = std.hot.try_with_box<Session, Option<protocol.FromClient>>(h, { s => s.ticket() }) ?? .None
+    if ticket is .Some(m) { copy(m.encode(), mut out) } else { 0 }
+}
+
+/// Writes the message that gives up our seat.
+@export("client_leave")
+pub fn client_leave(mut out: [u8]) -> u32 { copy(protocol.FromClient.Leave.encode(), mut out) }
+
 @export("client_create")
 pub fn client_create(mut out: [u8]) -> u32 { copy(protocol.FromClient.Create.encode(), mut out) }
 
@@ -127,9 +146,11 @@ pub fn view(s: Session) -> std.bytes.Bytes {
         .Waiting => (1, 0)
         .Countdown => (2, 0)
         .Playing => (3, 0)
-        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4, .Busy => 5, .Expired => 6 })
+        .Refused(why) => (4, match why { .UnknownRoom => 1, .RoomFull => 2, .BadMessage => 3, .TooLate => 4, .Busy => 5, .Expired => 6, .Elsewhere => 7 })
         .PeerLeft => (5, 0)
         .GameOver => (6, 0)
+        .Cut => (7, 0)
+        .Paused => (8, 0)
     }
     out.push_byte(phase)
     out.push_byte(refusal)
@@ -161,12 +182,13 @@ priv fn put_match(mut out: std.bytes.Bytes, s: Session) {
     out.push_byte(result)
     out.push_byte(reason)
     out.push_byte((if s.asked { 1 } else { 0 }) + (if s.friend_asked { 2 } else { 0 }))
+    out.push_byte(if s.friend_away { 1 } else { 0 })
 }
 
 priv fn reason_for(r: GameResult) -> u8 {
     let us = r.scores[0]
     let friend = r.scores[1]
-    if r.outcome == .Tied { 0 } else if us.kos >= core.KOS_TO_WIN || friend.kos >= core.KOS_TO_WIN { 1 } else if us.kos != friend.kos { 2 } else { 3 }
+    if r.forfeit { 4 } else if r.outcome == .Tied { 0 } else if us.kos >= core.KOS_TO_WIN || friend.kos >= core.KOS_TO_WIN { 1 } else if us.kos != friend.kos { 2 } else { 3 }
 }
 
 priv fn clear_bits(c: core.Clear) -> u8 {
