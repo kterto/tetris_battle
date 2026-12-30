@@ -40,3 +40,19 @@ Run with `deploy/attack.pl`, with 128 MB of memory, no root, no privileges and a
 ## Not covered yet
 
 The public address, real distance between players, Safari and Firefox, and the proxy's own limits on quiet connections. The server's pings every 20 seconds are meant for those.
+
+## On the internet, 2026-12-30
+
+The user deployed `main`, with Cycles 7 and 8, to https://blocks-battle.duckdns.org. Measured from the user's Mac:
+
+| What | Result |
+|---|---|
+| `/health`, HTTPS certificate, http | `ok`, valid (Let's Encrypt), redirected to https |
+| Page files | The same as in `main` |
+| Port 8080 from outside | Closed |
+| Message to the server and back | 70 ms, between 68 and 77 in 12 tries |
+| Browser tests that work with random pieces, with 150 ms more delay added | 17 of 17, among them a whole match, a 10-second cut and a refresh |
+
+The first run failed three tests. The simulated network went on sending after its line was cut, which only shows when closing takes real time. One test also relied on the Mac being fast. Both were faults of the tests and are corrected.
+
+Not tested on the live server: scripted pieces, because its pieces are random, and attacks on it.

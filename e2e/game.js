@@ -30,7 +30,8 @@ export const test = base.extend({
         if (dead) return client.onMessage(() => {});
         page.connections++;
         const server = client.connectToServer();
-        page.hangUp = () => Promise.all([client.close(), server.close()]);
+        let cut = false;
+        page.hangUp = () => { cut = true; return Promise.all([client.close(), server.close()]); };
         const pass = (to, change = (m) => m) => {
           let before = Promise.resolve();
           const send = (m) => {
@@ -39,7 +40,7 @@ export const test = base.extend({
             const changed = change(m);
             const due = Math.max(Date.now(), stalledUntil) + HOP_MS;
             // One after another, because a real connection never reorders.
-            before = before.then(() => new Promise((sent) => setTimeout(sent, due - Date.now()))).then(() => changed && to.send(changed));
+            before = before.then(() => new Promise((sent) => setTimeout(sent, due - Date.now()))).then(() => !cut && changed && to.send(changed));
           };
           // What was sent before closing still arrives.
           const close = () => before.then(() => dead || to.close());

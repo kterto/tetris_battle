@@ -49,19 +49,28 @@ test("ten seconds offline: the friend waits, and the player comes back by themse
   const { ada, bob } = await bothPlaying(visit);
   await play(bob, "0:0 0:6");
   await inStep(ada, bob);
+  // Ada's page notes every tick and message it shows while it waits.
+  await ada.evaluate(() => {
+    const seen = window.whilePaused = { ticks: new Set(), words: new Set(), from: 0, to: 0 };
+    setInterval(() => {
+      if (document.body.dataset.phase !== "paused") return;
+      seen.from ||= Date.now();
+      seen.to = Date.now();
+      seen.ticks.add(document.body.dataset.ourTick);
+      seen.words.add(document.getElementById("detail").textContent);
+    }, 20);
+  });
   await bob.offline(10_000);
   await phase(ada, "paused");
-  await phase(bob, "cut");
   await expect(headline(bob)).toHaveText("Connection lost");
   await expect(detail(ada)).toHaveText(/^Your friend lost the connection\.\nThey have \d+ seconds to come back\.$/);
   await expect(ada.getByRole("button", { name: "Back to the start" })).toBeVisible();
   await Promise.all([shot(ada, "ada-waits"), shot(bob, "bob-is-cut-off")]);
-  const at = await tick(ada);
-  await ada.waitForTimeout(5000);
-  expect(await tick(ada)).toBe(at);
-  await expect(detail(ada)).toContainText(/They have 2\d seconds/);
-  await Promise.all([phase(ada, "countdown", 15_000), phase(bob, "countdown", 15_000)]);
-  await Promise.all([playing(ada), playing(bob)]);
+  await Promise.all([phase(ada, "playing", 25_000), phase(bob, "playing", 25_000)]);
+  const waited = await ada.evaluate(() => ({ ticks: whilePaused.ticks.size, ms: whilePaused.to - whilePaused.from, words: [...whilePaused.words].join() }));
+  expect(waited.ticks).toBe(1);
+  expect(waited.ms).toBeGreaterThan(9000);
+  for (const left of [30, 25, 21]) expect(waited.words).toContain(`They have ${left} seconds`);
   await play(bob, "0:3");
   await inStep(ada, bob);
 });
