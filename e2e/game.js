@@ -78,23 +78,36 @@ export const grid = (page, id) => page.locator(id).evaluate((canvas) => {
   });
 });
 
-/** Plays "turns:left column of the piece's box" for each piece. A leading "h" holds first. */
+/**
+ * Plays "turns:left column of the piece's box" for each piece. A leading "h" holds first.
+ * A final "+" or "-" moves the piece down to the floor and turns it once more there, right or left.
+ */
 export const play = (page, script) => page.evaluate(async (moves) => {
   const press = (code) => { for (const t of ["keydown", "keyup"]) dispatchEvent(new KeyboardEvent(t, { code })); };
   for (const move of moves) {
-    const [, hold, turns, column] = move.match(/^(h?)(\d):(-?\d)$/);
+    const [, hold, turns, column, last] = move.match(/^(h?)(\d):(-?\d)([+-]?)$/);
     if (hold) press("KeyC");
     for (let i = 0; i < Number(turns); i++) press("ArrowUp");
     const by = Number(column) - 3;
     for (let i = 0; i < Math.abs(by); i++) press(by < 0 ? "ArrowLeft" : "ArrowRight");
+    if (last) {
+      for (let i = 0; i < 20; i++) press("ArrowDown");
+      press(last === "+" ? "ArrowUp" : "KeyZ");
+    }
     press("Space");
   }
   // Return once the screen shows the result.
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 }, script.split(" "));
 
-/** Fills the left nine columns four high, then drops a long piece down the last one. For TEST_SEED 31. */
-export const ADA_FOUR = "0:0 0:0 3:7 0:-1 h0:3 3:5 h0:4 1:6 2:2 h1:7";
-export const BOB_FOUR = "0:0 0:-1 0:3 h0:6 3:7 0:3 h0:5 2:3 2:0 h1:7";
+// These scripts are for TEST_SEED 31.
+/** Fills the left nine columns four high, then drops a long piece down the last one. The board is empty afterwards. */
+export const ADA_PERFECT = "0:0 0:0 3:7 0:-1 h0:3 3:5 h0:4 1:6 2:2 h1:7";
+/** The same with one more piece on top, so four lines go and that piece stays. */
+export const ADA_FOUR = "0:0 0:0 3:7 0:-1 h0:3 3:5 h0:4 1:6 2:2 0:0 h1:7";
+export const BOB_FOUR = "0:0 0:-1 0:3 h0:6 3:7 0:3 h0:5 2:3 2:0 0:0 h1:7";
+/** Builds a slot with a roof over one side and turns a T into it: a T-spin double. Then the same again. */
+export const ADA_SPIN = "0:5 h2:7 0:-1 h1:1 h1:4 3:3-";
+export const ADA_SPIN_AGAIN = "h1:0 3:8 h1:-2 0:2 0:4 h1:6+";
 
 export { expect };
