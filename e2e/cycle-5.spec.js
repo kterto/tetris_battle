@@ -1,6 +1,7 @@
 import { test, expect, body, bothPlaying, playing, grid, play, ADA_FOUR, EMPTY, GHOST } from "./game.js";
+import { seeded } from "./addresses.js";
 
-test.use({ baseURL: "http://127.0.0.1:8124" });
+test.use({ baseURL: seeded });
 
 const WHITE = "255,255,255", PINE = "26,48,44";
 const shot = (page, name) => page.screenshot({ path: test.info().outputPath(`${name}.png`) });

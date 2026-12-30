@@ -4,16 +4,16 @@ namespace server
 /// Client tokens are their descriptor plus one, which never reaches this.
 priv const LISTENER: u64 = 9223372036854775808
 priv const MAX_MESSAGE: u64 = 4096
-/// A client this far behind on reading is dropped.
-priv const MAX_UNSENT: u64 = 1_048_576
-
-@derive(Copy)
-priv enum Stage { Head, Socket, Closing }
+/// A client this far behind on reading is dropped. More than any file of the page.
+priv const MAX_UNSENT: u64 = 262_144
+priv const MAX_CONNS: u64 = 1000
+priv const LOOK_ROUND_MS: u64 = 1000
 
 priv struct Conn {
     inbox: std.bytes.Bytes
     outbox: std.bytes.Bytes
     stage: Stage
+    pulse: Pulse
 }
 
 priv struct Host {
@@ -75,22 +75,46 @@ priv fn serve(port: u16, open_to_all: bool, fixed: Option<u64>, game_ticks: u32,
     std.sys.Poll.register_fd(mut h.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     std.sys.Stdio.eprintln("http://localhost:$port")
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let looked_ms = clock_ms()
     while true {
-        let _ = std.sys.Poll.wait(mut h.poll, mut ready, .None)?
+        let _ = std.sys.Poll.wait(mut h.poll, mut ready, .Some(LOOK_ROUND_MS * 1_000_000))?
         for ev in ready {
             if ev.token.raw == LISTENER { h.accept_all(listener) } else {
                 h.on_ready((ev.token.raw - 1).to_i32(), ev.writable, ev.error)
             }
         }
+        let now_ms = clock_ms()
+        if now_ms - looked_ms >= LOOK_ROUND_MS {
+            looked_ms = now_ms
+            h.look_round(now_ms)
+        }
     }
 }
 
-priv fn Host.accept_all(mut h: Host, listener: std.os.Fd) needs { std.sys.Poll, std.sys.Net } {
+priv fn clock_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Ends what has taken too long, and pings players who have been quiet.
+priv fn Host.look_round(mut h: Host, now_ms: u64) needs { std.sys.Poll, std.sys.Net } {
+    let letters = h.lobby.sweep(now_ms)
+    for fd in h.conns.keys_view().to_vec() {
+        let .Some(c) = h.conns.remove(fd) else { continue }
+        let care = c.pulse.check(now_ms, c.stage, h.lobby.seated.contains(fd.to_u64()))
+        if care == .Ping { http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_PING, "", .None) }
+        h.settle(fd, move c, care != .Drop, mut letters)
+    }
+    h.deliver(mut letters)
+}
+
+priv fn Host.accept_all(mut h: Host, listener: std.os.Fd) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
     while (try std.sys.Net.accept_nonblocking(listener)).ok() is .Some(client) {
         let fd = std.os.into_raw(move client)
+        if h.conns.len() >= MAX_CONNS {
+            std.sys.Net.close_quiet(std.os.from_raw(fd))
+            continue
+        }
         let token = std.sys.Token { raw: fd.to_u64() + 1 }
         if (try std.sys.Poll.register(mut h.poll, fd, token, std.sys.Interest.of(.Readable))).is_ok() {
-            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), stage: .Head })
+            h.conns.insert(fd, Conn { inbox: std.bytes.Bytes.new(), outbox: std.bytes.Bytes.new(), stage: .Head, pulse: Pulse.new(clock_ms()) })
         } else {
             std.sys.Net.close_quiet(std.os.from_raw(fd))
         }
@@ -103,6 +127,10 @@ priv fn Host.on_ready(mut h: Host, fd: i32, writable: bool, error: bool) needs {
     let open = !error && (writable || c.fill(fd))
     if open { open = c.take(fd, mut h.lobby, h.fixed, h.assets, mut letters) }
     h.settle(fd, move c, open, mut letters)
+    h.deliver(mut letters)
+}
+
+priv fn Host.deliver(mut h: Host, mut letters: Vec<Letter>) needs { std.sys.Poll, std.sys.Net } {
     // Settling a peer can add letters, so the end is checked every time.
     let i: u64 = 0
     while i < letters.len() {
@@ -166,6 +194,10 @@ priv fn is_busy(e: std.sys.IoError) -> bool {
 
 /// Handles everything whole in the inbox. False when the connection must end now.
 priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, assets: Vec<Asset>, mut letters: Vec<Letter>) -> bool needs { std.sys.Random, std.sys.Clock } {
+    let now_ms = clock_ms()
+    c.pulse.heard_ms = now_ms
+    // Nothing more is wanted once the answer is on its way.
+    if c.stage == .Closing { c.inbox.consume(c.inbox.len()) }
     if c.stage is .Head {
         let scanned: u64 = 0
         let .Some(end) = (try http.scan_head(c.inbox, mut scanned)).ok() else { return c.inbox.len() <= 16_384 }
@@ -186,10 +218,12 @@ priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, as
             .Incomplete => break
             .Frame { frame, consumed } => {
                 c.inbox.consume(consumed)
+                if !c.pulse.allows(now_ms) { return false }
                 // Browsers always mask, and our messages always fit one frame.
                 if !frame.masked || !frame.fin { return false }
                 if frame.opcode == http.WS_OPCODE_BINARY {
-                    let .Some(fresh) = draw(fixed) else { return false }
+                    c.pulse.spoke_ms = now_ms
+                    let .Some(fresh) = draw(fixed, now_ms) else { return false }
                     letters.append_move(lobby.receive(fd.to_u64(), frame.payload, fresh))
                 } else if frame.opcode == http.WS_OPCODE_PING {
                     http.ws_encode_frame_into(mut c.outbox, true, http.WS_OPCODE_PONG, frame.payload, .None)
@@ -204,9 +238,9 @@ priv fn Conn.take(mut c: Conn, fd: i32, mut lobby: Lobby, fixed: Option<u64>, as
 }
 
 /// `fixed` seeds the first player, and the next number the second.
-priv fn draw(fixed: Option<u64>) -> Option<Fresh> needs { std.sys.Random, std.sys.Clock } {
+priv fn draw(fixed: Option<u64>, now_ms: u64) -> Option<Fresh> needs { std.sys.Random } {
     let .Some(b) = (try std.sys.Random.bytes(24)).ok() else { return .None }
     let first = fixed ?? std.bytes.load_u64_le(b, 8)
     let second = if fixed is .Some(seed) { seed.wrapping_add(1) } else { std.bytes.load_u64_le(b, 16) }
-    .Some(Fresh { now_ms: std.sys.Clock.now() / 1_000_000, code: std.bytes.load_u64_le(b, 0), first, second })
+    .Some(Fresh { now_ms, code: std.bytes.load_u64_le(b, 0), first, second })
 }

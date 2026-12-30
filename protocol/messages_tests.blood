@@ -27,7 +27,7 @@ priv fn client_samples() -> Vec<FromClient> {
 priv fn server_samples() -> Vec<FromServer> {
     [
         .Seated { seat: 1, code: "ABC234" },
-        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate),
+        .Refused(.UnknownRoom), .Refused(.RoomFull), .Refused(.BadMessage), .Refused(.TooLate), .Refused(.Busy), .Refused(.Expired),
         .Start { ticks: 7_200, deal: Deal { game: 255, first: std.u64.MAX, second: 7 } },
         .GameOver { winner: .None, scores: sample_scores() },
         .GameOver { winner: .Some(0), scores: sample_scores() },

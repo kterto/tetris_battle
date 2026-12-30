@@ -21,6 +21,10 @@ priv const MAX_LATE_MS: u64 = 10_000
 /// How far ahead of our clock a player may be, because clocks differ a little.
 priv const MAX_EARLY_MS: u64 = 500
 
+priv const MAX_ROOMS: u64 = 200
+/// How long a room may wait for a friend, or show a result.
+priv const MAX_IDLE_MS: u64 = 1_800_000
+
 priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 @derive(Copy, Eq)
@@ -41,8 +45,8 @@ priv struct Room {
     game: u8
     /// Empty until both players are here.
     seats: Vec<Seat>
-    /// When this game's countdown starts.
-    started_ms: u64
+    /// When this phase began. For a game, when its countdown starts.
+    since_ms: u64
 }
 
 priv struct Seat {
@@ -102,14 +106,42 @@ pub fn Lobby.leave(mut l: Lobby, who: u64) -> Vec<Letter> {
     out
 }
 
+/// Closes the rooms that time has run out for. The caller asks about once a second.
+pub fn Lobby.sweep(mut l: Lobby, now_ms: u64) -> Vec<Letter> {
+    let done: Vec<(str, protocol.Refusal)> = []
+    for code in l.rooms.keys_view() {
+        let .Some(room) = l.rooms.get_view(code) else { continue }
+        if room.phase == .Playing {
+            if room.out_of_contact(now_ms) { done.push((code.clone(), .TooLate)) }
+        } else if now_ms > room.since_ms + MAX_IDLE_MS {
+            done.push((code.clone(), .Expired))
+        }
+    }
+    let out: Vec<Letter> = []
+    for (code, why) in done { out.append_move(l.close(code, why)) }
+    out
+}
+
+/// Ends a room and tells everyone in it why.
+priv fn Lobby.close(mut l: Lobby, code: str, why: protocol.Refusal) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let .Some(room) = l.rooms.remove(code) else { return out }
+    for p in room.players {
+        let _ = l.seated.remove(p)
+        out.push(Letter { to: p, message: .Refused(why) })
+    }
+    out
+}
+
 priv fn refuse(to: u64, why: protocol.Refusal) -> Vec<Letter> { [Letter { to, message: .Refused(why) }] }
 
 priv fn Lobby.create(mut l: Lobby, from: u64, fresh: Fresh) -> Vec<Letter> {
     if l.seated.contains(from) { return refuse(from, .BadMessage) }
+    if l.rooms.len() >= MAX_ROOMS { return refuse(from, .Busy) }
     let n = fresh.code
     while l.rooms.contains(room_code(n)) { n = n.wrapping_add(1) }
     let code = room_code(n)
-    l.rooms.insert(code.clone(), Room { players: [from], phase: .Waiting, game: 0, seats: [], started_ms: 0 })
+    l.rooms.insert(code.clone(), Room { players: [from], phase: .Waiting, game: 0, seats: [], since_ms: fresh.now_ms })
     l.seated.insert(from, code.clone())
     [Letter { to: from, message: .Seated { seat: 0, code } }]
 }
@@ -138,9 +170,9 @@ priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, fresh: Fresh) -> 
     let stale = room.phase is .Over(_) || (room.phase == .Playing && log.game != room.game)
     let verdict: Verdict = if stale { .Fine(0) } else { room.judge(seat, log, l.game_ticks, fresh.now_ms) }
     let ended = !stale && verdict is .Fine(_) && core.game_over(room.seats[0].board, room.seats[1].board, l.game_ticks)
-    let result: Vec<Letter> = if ended { room.end_game() } else { [] }
+    let result: Vec<Letter> = if ended { room.end_game(fresh.now_ms) } else { [] }
     let players = room.players.clone()
-    l.rooms.insert(move code, move room)
+    l.rooms.insert(code.clone(), move room)
     if stale { return [] }
     match verdict {
         .Fine(lines) => {
@@ -155,12 +187,7 @@ priv fn Lobby.play(mut l: Lobby, from: u64, log: protocol.Log, fresh: Fresh) -> 
             out.append_move(l.leave(from))
             out
         }
-        .TooLate => {
-            let _ = l.leave(from)
-            let out: Vec<Letter> = []
-            for p in players { out.push(Letter { to: p, message: .Refused(.TooLate) }) }
-            out
-        }
+        .TooLate => l.close(code, .TooLate)
     }
 }
 
@@ -189,13 +216,14 @@ priv fn Room.start_game(mut r: Room, ticks: u32, fresh: Fresh) -> Vec<Letter> {
     r.phase = .Playing
     r.game = r.game.wrapping_add(1)
     r.seats = [Seat { board: core.Board.new(fresh.first), owed: [] }, Seat { board: core.Board.new(fresh.second), owed: [] }]
-    r.started_ms = fresh.now_ms
+    r.since_ms = fresh.now_ms
     r.tell_both(.Start { ticks, deal: protocol.Deal { game: r.game, first: fresh.first, second: fresh.second } })
 }
 
-priv fn Room.end_game(mut r: Room) -> Vec<Letter> {
+priv fn Room.end_game(mut r: Room, now_ms: u64) -> Vec<Letter> {
     let scores = core.scores(r.seats[0].board, r.seats[1].board)
     r.phase = .Over([false, false])
+    r.since_ms = now_ms
     r.tell_both(.GameOver { winner: core.winner(scores), scores })
 }
 
@@ -206,21 +234,25 @@ priv fn Room.judge(mut r: Room, seat: u64, log: protocol.Log, limit: u32, now_ms
     for e in log.events { if e.what is .Did(_) && e.tick >= limit { return .Cheated } }
     let sent = r.seats[seat].board.sent
     if (try r.seats[seat].accept(log)).is_err() { return .Cheated }
-    if now_ms > MAX_LATE_MS {
-        let oldest = now_ms - MAX_LATE_MS
-        for s in r.seats {
-            if s.board.tick < r.tick_at(oldest) { return .TooLate }
-            if s.owed.len() > 0 && s.owed[0].sent_ms < oldest { return .TooLate }
-        }
-    }
+    if r.out_of_contact(now_ms) { return .TooLate }
     let lines = (r.seats[seat].board.sent - sent).to_u16()
     if lines > 0 { r.seats[1 - seat].owed.push(Owed { lines, sent_ms: now_ms }) }
     .Fine(lines)
 }
 
+/// Whether a player has not reported, or not accepted an attack, for too long.
+priv fn Room.out_of_contact(r: Room, now_ms: u64) -> bool {
+    if now_ms <= MAX_LATE_MS { return false }
+    let oldest = now_ms - MAX_LATE_MS
+    for s in r.seats {
+        if s.board.tick < r.tick_at(oldest) || (s.owed.len() > 0 && s.owed[0].sent_ms < oldest) { return true }
+    }
+    false
+}
+
 /// The tick a player in perfect time would be at.
 priv fn Room.tick_at(r: Room, ms: u64) -> u32 {
-    let ticks = (std.num.max(ms, r.started_ms) - r.started_ms) * core.TICKS_PER_SECOND.to_u64() / 1000
+    let ticks = (std.num.max(ms, r.since_ms) - r.since_ms) * core.TICKS_PER_SECOND.to_u64() / 1000
     (std.num.max(ticks, core.COUNTDOWN_TICKS.to_u64()) - core.COUNTDOWN_TICKS.to_u64()).to_u32()
 }
 

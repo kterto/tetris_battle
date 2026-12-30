@@ -6,7 +6,8 @@ import { isOpen, openSettings } from "./dialog.js";
 
 const PHASES = ["idle", "waiting", "countdown", "playing", "refused", "left", "gameover"];
 const REFUSALS = ["", "That room does not exist.", "That room is full.", "The game stopped because the boards no longer matched.",
-  "The game stopped because one player was out of contact for 10 seconds."];
+  "The game stopped because one player was out of contact for 10 seconds.",
+  "The server is full. Please try again in a few minutes.", "This room closed because nobody played in it for half an hour."];
 // Where things sit in the view; see client/exports.blood.
 const CODE = 12, OURS = 18, THEIRS = 234, MATCH = 450, VIEW = 460, BUFFER = 4096;
 const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CELLS = 16;
@@ -17,8 +18,10 @@ const CLEARED = 16, CUES = [[1, "moved"], [2, "turned"], [4, "held"], [8, "lande
 const GAME = 0, CLOCK = 1, OUR_WINS = 3, THEIR_WINS = 5, RESULT = 7, REASON = 8, REMATCH = 9;
 const LAST_SECONDS = 10, GO_TICKS = 45;
 
+const SERVER = document.querySelector("meta[name=game-server]").content || location.origin;
+
 const $ = (id) => document.getElementById(id);
-const { instance } = await WebAssembly.instantiateStreaming(fetch("/client.wasm"));
+const { instance } = await WebAssembly.instantiate(await (await fetch("/client.wasm")).arrayBuffer());
 const wasm = instance.exports;
 wasm.__wasm_call_ctors?.();
 let session = wasm.client_new();
@@ -34,7 +37,7 @@ function connect(firstMessage) {
   $("lobby").hidden = true;
   $("status").textContent = "Connecting…";
   lost = false;
-  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/play`);
+  socket = new WebSocket(`${SERVER.replace("http", "ws")}/play`);
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(firstMessage);
   socket.onmessage = ({ data }) => {
@@ -249,6 +252,8 @@ addEventListener("hashchange", () => {
   backToStart();
   if (code) join(code);
 });
+$("status").textContent = "";
+for (const id of ["create", "enter"]) $(id).disabled = false;
 if (location.hash) join(location.hash.slice(1));
 requestAnimationFrame(frame);
 new Worker("/ticker.js").onmessage = advance;

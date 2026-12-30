@@ -38,3 +38,8 @@ test "a WebSocket request is accepted whatever its letter case" {
 test "a WebSocket request without a proper key is refused" {
     assert reply("GET /play HTTP/1.1\r\nHost: x\r\nConnection: upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: no\r\n\r\n").starts_with("HTTP/1.1 400 ")
 }
+
+test "the host can ask whether the server is well" {
+    let got = reply("GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert got.starts_with("HTTP/1.1 200 OK\r\n") && got.ends_with("\r\n\r\nok")
+}

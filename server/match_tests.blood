@@ -208,3 +208,21 @@ priv fn scatter(mut r: u64) -> u64 {
     r = r * 6364136223846793005 + 1442695040888963407
     r >> 33
 }
+
+test "a result left alone for half an hour closes the room" {
+    let t = seat_two(7_200)
+    let _ = lose(mut t, 0)
+    let ended = t.now_ms
+    assert t.lobby.sweep(ended + 1_800_000).len() == 0
+    let got = t.lobby.sweep(ended + 1_800_001)
+    assert got == [Letter { to: 1, message: .Refused(.Expired) }, Letter { to: 2, message: .Refused(.Expired) }]
+}
+
+test "a finished player waiting for a silent friend is not kept for ever" {
+    let t = seat_two(600)
+    t.now_ms = 13_000
+    let _ = step(mut t, 0, 590, [])
+    let _ = step(mut t, 1, 600, [])
+    assert t.lobby.sweep(22_800).len() == 0
+    assert t.lobby.sweep(23_000).len() == 2
+}

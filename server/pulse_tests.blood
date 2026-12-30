@@ -1,0 +1,58 @@
+namespace server
+
+test "a player at the normal pace is never stopped" {
+    let p = Pulse.new(0)
+    for i in 0..20_000u64 { assert p.allows(i * 50) }
+}
+
+test "ten seconds of held back messages may arrive at once" {
+    let p = Pulse.new(0)
+    for i in 0..400u64 { assert p.allows(i * 50) }
+    for _ in 0..200 { assert p.allows(30_000) }
+}
+
+test "a flood is stopped, and its allowance comes back only with time" {
+    let p = Pulse.new(0)
+    for _ in 0..600 { assert p.allows(0) }
+    assert !p.allows(0)
+    assert !p.allows(16)
+    assert p.allows(1_000)
+    for _ in 0..59 { assert p.allows(1_000) }
+    assert !p.allows(1_000)
+}
+
+test "a quiet player is asked for a sign of life, then let go" {
+    let p = Pulse.new(0)
+    assert p.check(19_999, .Socket, true) == .Fine
+    assert p.check(20_000, .Socket, true) == .Ping
+    assert p.check(21_000, .Socket, true) == .Fine
+    assert p.check(40_000, .Socket, true) == .Ping
+    assert p.check(59_999, .Socket, true) == .Fine
+    assert p.check(60_000, .Socket, true) == .Drop
+}
+
+test "an answer to a ping keeps a waiting player for as long as it takes" {
+    let p = Pulse.new(0)
+    for second in 1..2_000u64 {
+        let got = p.check(second * 1000, .Socket, true)
+        assert got != .Drop
+        if got == .Ping { p.heard_ms = second * 1000 }
+    }
+}
+
+test "a connection in no room is let go after a minute, even if it answers" {
+    let p = Pulse.new(0)
+    p.heard_ms = 59_000
+    assert p.check(59_999, .Socket, false) != .Drop
+    p.heard_ms = 60_000
+    assert p.check(60_000, .Socket, false) == .Drop
+}
+
+test "a request that never ends is let go, and so is an answer nobody reads" {
+    let p = Pulse.new(5_000)
+    assert p.check(14_999, .Head, false) == .Fine
+    p.heard_ms = 14_999
+    assert p.check(15_000, .Head, false) == .Drop
+    assert p.check(34_999, .Closing, false) == .Fine
+    assert p.check(35_000, .Closing, false) == .Drop
+}
