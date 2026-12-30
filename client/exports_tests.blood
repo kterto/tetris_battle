@@ -140,3 +140,17 @@ test "the view carries locked pieces and removed rows for both boards" {
     assert v.view_of()[OURS + LOCKS] == 2 && v.view_of()[THEIRS + LOCKS] == 7
     assert std.bytes.load_u32_le(v, OURS + GONE) == 0xf0001 && std.bytes.load_u32_le(v, THEIRS + GONE) == 0
 }
+
+test "the view names the last clear on both boards" {
+    let s = fresh()
+    assert view(s).view_of()[OURS + CLEAR] == 0
+    s.boards[0].last_clear = core.Clear { rows: 2, spin: true, again: true, perfect: false }
+    s.boards[1].last_clear = core.Clear { rows: 4, spin: false, again: false, perfect: true }
+    let v = view(s)
+    assert v.view_of()[OURS + CLEAR] == 2 + SPIN + AGAIN && v.view_of()[THEIRS + CLEAR] == 4 + PERFECT
+    s.boards[1].last_clear = core.Clear { rows: 1, spin: true, again: false, perfect: false }
+    assert view(s).view_of()[THEIRS + CLEAR] == 1 + SPIN
+    // Bombs can remove more rows than four.
+    s.boards[0].last_clear.rows = 19
+    assert view(s).view_of()[OURS + CLEAR] == 4 + SPIN + AGAIN
+}

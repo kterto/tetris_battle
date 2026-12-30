@@ -21,6 +21,12 @@ pub const BOMB: u8 = 9
 
 /// Lines sent for clearing 0 to 4 rows with one piece. More rows count as four.
 priv const ATTACK: [u32; 5] = [0, 0, 1, 2, 4]
+/// Lines sent for a T-spin that clears 0 to 3 rows. More rows count as three.
+priv const SPIN_ATTACK: [u32; 4] = [0, 2, 4, 6]
+/// Sent for leaving the board empty, instead of what the rows alone are worth.
+priv const PERFECT_ATTACK: u32 = 10
+/// Extra lines for a four or a T-spin right after another one.
+priv const AGAIN: u32 = 2
 /// Extra lines for the 1st, 2nd, 3rd... clear in a row. Longer runs keep the last value.
 priv const COMBO: [u32; 8] = [0, 1, 1, 2, 2, 3, 3, 4]
 
@@ -54,6 +60,19 @@ pub struct Piece {
     pub y: i32
 }
 
+/// What one piece cleared.
+@derive(Copy, Eq, Show)
+pub struct Clear {
+    /// Full rows and bomb rows together.
+    pub rows: u8
+    pub spin: bool
+    /// Back-to-back: a hard clear right after another one.
+    pub again: bool
+    pub perfect: bool
+}
+
+pub const NO_CLEAR: Clear = Clear { rows: 0, spin: false, again: false, perfect: false }
+
 @derive(Eq, Show)
 pub struct Board {
     /// Row by row from the top. 0 is empty, 1 to 7 is a piece kind, then `GARBAGE` and `BOMB`.
@@ -72,12 +91,18 @@ pub struct Board {
     pub waiting: u32
     /// Lines sent to the other player so far.
     pub sent: u32
-    /// Pieces locked so far. This and `gone` are for showing; the hash leaves them out.
+    /// Pieces locked so far. This, `gone` and `last_clear` are for showing; the hash leaves them out.
     pub locks: u32
     /// The visible rows the last locked piece removed, as bits, where they were at that moment.
     pub gone: u32
+    /// What the last locked piece cleared.
+    pub last_clear: Clear
     /// Clears in a row.
     priv streak: u32
+    /// The last clear was a four or a T-spin, so another one is back-to-back.
+    priv hard: bool
+    /// Which kick, from 1, let the last turn in. 0 once the piece has moved or fallen since.
+    priv twist: u8
     priv rng: u64
     /// Picks bomb columns. Separate from `rng`, so garbage never changes the piece order.
     priv junk: u64
@@ -104,7 +129,10 @@ pub fn Board.new(seed: u64) -> Board {
         sent: 0
         locks: 0
         gone: 0
+        last_clear: NO_CLEAR
         streak: 0
+        hard: false
+        twist: 0
         rng: seed
         junk: seed ^ 0x6a09e667f3bcc909
         fall: 0
@@ -200,12 +228,16 @@ pub fn Board.hash(b: Board) -> u64 {
     for v in [b.tick, b.fall, b.landed, b.restarts, b.lowest.to_u32(), b.waiting, b.sent, b.streak, b.kos, b.frozen] { h = mix(h, v.to_u64()) }
     for kind in b.queue { h = mix(h, kind.to_u64()) }
     h = mix(mix(mix(h, b.rng), b.junk), b.held.to_u64())
-    mix(h, if b.hold_used { 1 } else { 0 })
+    h = mix(mix(h, if b.hold_used { 1 } else { 0 }), b.twist.to_u64())
+    mix(h, if b.hard { 1 } else { 0 })
 }
 
 priv const SPAWN: Piece = Piece { kind: 1, turn: 0, x: 3, y: TOP - 1 }
 priv const I: u8 = 1
 priv const O: u8 = 2
+priv const T: u8 = 3
+/// The kick, counted from 1, that moves a turning piece furthest.
+priv const LAST_KICK: u8 = 5
 
 /// Indexed by kind - 1: I, O, T, S, Z, J, L.
 priv const SHAPES: [[(i32, i32); 4]; 7] = [
@@ -238,10 +270,13 @@ priv fn Board.rotate(mut b: Board, quarters: u8) {
     let p = b.piece
     if p.kind == O { return }
     let turn = (p.turn + quarters) % 4
+    let twist: u8 = 0
     for k in kicks(p.kind, p.turn, turn) {
+        twist += 1
         let next = Piece { kind: p.kind, turn, x: p.x + k.0, y: p.y - k.1 }
         if fits(b, next) {
             b.move_to(next)
+            b.twist = twist
             return
         }
     }
@@ -276,6 +311,7 @@ priv const I_OFFSETS: [[(i32, i32); 5]; 4] = [
 priv fn Board.move_to(mut b: Board, next: Piece) {
     let resting = !b.can_fall()
     b.piece = next
+    b.twist = 0
     if next.y > b.lowest {
         b.lowest = next.y
         b.restarts = 0
@@ -296,6 +332,7 @@ priv fn Board.hold(mut b: Board) {
 
 priv fn Board.lock(mut b: Board) {
     let seen = false
+    let spin = is_spin(b)
     for c in b.piece.cells() {
         b.cells[(c.1 * COLS + c.0).to_u64()] = b.piece.kind
         if c.1 >= TOP { seen = true }
@@ -304,7 +341,8 @@ priv fn Board.lock(mut b: Board) {
     b.gone = 0
     let bombs = b.set_off_bombs()
     let cleared = bombs + b.clear_rows(bombs)
-    if cleared > 0 { b.attack(cleared) } else {
+    if cleared > 0 { b.attack(cleared, spin) } else {
+        b.last_clear = NO_CLEAR
         b.streak = 0
         b.land_garbage()
     }
@@ -317,6 +355,7 @@ priv fn Board.knock_out(mut b: Board) {
     b.frozen = KO_TICKS
     b.waiting = 0
     b.streak = 0
+    b.hard = false
 }
 
 /// Ends a KO: the garbage goes, the player's own stack stays if there is room to play, and the blocked piece returns.
@@ -329,8 +368,34 @@ priv fn Board.recover(mut b: Board) {
     b.spawn(b.piece.kind)
 }
 
-priv fn Board.attack(mut b: Board, cleared: i32) {
-    let lines = ATTACK[std.num.min(cleared, 4).to_u64()] + COMBO[std.num.min(b.streak.to_u64(), COMBO.len() - 1)]
+/// Whether the piece, where it is now, is a T-spin: a T that turned last, with three of the four squares
+/// around its corners taken. Both in front must be, unless the last kick let it in.
+priv fn is_spin(b: Board) -> bool {
+    let p = b.piece
+    if p.kind != T || b.twist == 0 { return false }
+    // Clockwise from the top left, so a T pointing up has the first two in front.
+    let corners = [taken(b, p.x, p.y), taken(b, p.x + 2, p.y), taken(b, p.x + 2, p.y + 2), taken(b, p.x, p.y + 2)]
+    let n: u64 = 0
+    for c in corners { if c { n += 1 } }
+    let front = corners[p.turn.to_u64()] && corners[((p.turn + 1) % 4).to_u64()]
+    n >= 3 && (front || b.twist == LAST_KICK)
+}
+
+/// Walls and the floor count as taken. Above the board there is only air.
+priv fn taken(b: Board, x: i32, y: i32) -> bool { x < 0 || x >= COLS || y >= ROWS || (y >= 0 && b.at(x, y) != 0) }
+
+priv fn Board.attack(mut b: Board, cleared: i32, spin: bool) {
+    let perfect = true
+    for c in b.cells { if c != 0 { perfect = false } }
+    let hard = spin || cleared >= 4
+    let again = hard && b.hard
+    b.hard = hard
+    b.last_clear = Clear { rows: cleared.to_u8(), spin, again, perfect }
+    let worth = if perfect { PERFECT_ATTACK } else {
+        let rows = if spin { SPIN_ATTACK[std.num.min(cleared, 3).to_u64()] } else { ATTACK[std.num.min(cleared, 4).to_u64()] }
+        rows + (if again { AGAIN } else { 0 })
+    }
+    let lines = worth + COMBO[std.num.min(b.streak.to_u64(), COMBO.len() - 1)]
     let cancelled = std.num.min(lines, b.waiting)
     b.waiting -= cancelled
     b.sent += lines - cancelled
@@ -400,6 +465,7 @@ priv fn Board.spawn_next(mut b: Board) {
 
 priv fn Board.spawn(mut b: Board, kind: u8) {
     b.piece = Piece { kind, ..SPAWN }
+    b.twist = 0
     b.fall = 0
     b.landed = 0
     b.restarts = 0

@@ -1,8 +1,9 @@
 namespace core
 
-/// Empties the board, then drops a piece that clears exactly `rows` rows.
+/// Drops a piece that clears exactly `rows` rows and leaves one square, so it is no perfect clear.
 priv fn clear_with_one_piece(mut b: Board, rows: i32) {
     b.cells = Vec.filled(400, 0)
+    put(mut b, 0, 30)
     for y in ROWS - rows..ROWS { for x in 0..COLS { if x != 5 { put(mut b, x, y) } } }
     b.piece = Piece { kind: 1, turn: 1, x: 3, y: 19 }
     b.apply(.HardDrop)
@@ -360,6 +361,7 @@ test "in random battles every line is accounted for" {
         // The same pieces with no battle, to compare the order.
         let calm = [Board.new(seed), Board.new(seed + 1000)]
         let runs: [u64; 2] = [0, 0]
+        let hard: [bool; 2] = [false, false]
         for turn in 0..160u64 {
             let me = turn % 2
             if scramble(mut r) % 6 == 0 { boards[me].attacked((scramble(mut r) % 3 + 1).to_u16()) }
@@ -376,6 +378,7 @@ test "in random battles every line is accounted for" {
                 wait(mut boards[me], 60)
                 assert garbage_rows(boards[me]) == 0
                 runs[me] = 0
+                hard[me] = false
                 knocked += 1
             } else if change >= 0 {
                 assert change / 10 == before.waiting.to_i32() && boards[me].waiting == 0 && sent == 0
@@ -384,7 +387,11 @@ test "in random battles every line is accounted for" {
                 if change > 0 { landed += 1 }
             } else {
                 let rows = (0 - change / 10).to_u64()
-                let lines = table[std.num.min(rows, 4)] + bonus[std.num.min(runs[me], 8)]
+                // These drops never turn a piece in place, so there are no T-spins here.
+                let again: u32 = if rows >= 4 && hard[me] { 2 } else { 0 }
+                let worth = if count(boards[me]) == 0 { 10 } else { table[std.num.min(rows, 4)] + again }
+                hard[me] = rows >= 4
+                let lines = worth + bonus[std.num.min(runs[me], 8)]
                 let cancelled = before.waiting - boards[me].waiting
                 assert cancelled == std.num.min(lines, before.waiting) && sent == lines - cancelled
                 runs[me] += 1

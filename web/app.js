@@ -9,8 +9,10 @@ const REFUSALS = ["", "That room does not exist.", "That room is full.", "The ga
   "The game stopped because one player was out of contact for 10 seconds.",
   "The server is full. Please try again in a few minutes.", "This room closed because nobody played in it for half an hour."];
 // Where things sit in the view; see client/exports.blood.
-const CODE = 12, OURS = 18, THEIRS = 234, MATCH = 450, VIEW = 460, BUFFER = 4096;
-const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CELLS = 16;
+const CODE = 12, OURS = 18, THEIRS = 235, MATCH = 452, VIEW = 462, BUFFER = 4096;
+const KNOCKED = 0, HELD = 1, NEXT = 2, WAITING = 7, SENT = 8, KOS = 10, LOCKS = 11, GONE = 12, CLEAR = 16, CELLS = 17;
+// What the clear adds to its number of rows.
+const SPIN = 8, AGAIN = 16, PERFECT = 32;
 // What `client_cues` adds together; see client/session.blood.
 const CLEARED = 16, CUES = [[1, "moved"], [2, "turned"], [4, "held"], [8, "landed"], [32, "sent"], [64, "hit"], [128, "knocked"], [256, "scored"]];
 
@@ -109,11 +111,31 @@ function react(phase, view) {
   const rows = (at) => new DataView(view.buffer).getUint32(at + GONE, true);
   if (cues & CLEARED) sound(`cleared${Math.min(4, rows(OURS).toString(2).replaceAll("0", "").length)}`);
   for (const [at, us, them] of [[OURS, "our", "their"], [THEIRS, "their", "our"]]) {
-    if (view[at + LOCKS] !== was.view[at + LOCKS] && rows(at)) closeRows(`${us}s`, rows(at));
+    if (view[at + LOCKS] !== was.view[at + LOCKS] && rows(at)) {
+      closeRows(`${us}s`, rows(at));
+      nameClear(`${us}-skill`, view[at + CLEAR]);
+    }
     const lines = sentBy(view, at) - sentBy(was.view, at);
     if (lines > 0) flyLines(`${us}s`, `${them}-meter`, lines);
     if (view[at + KOS] > was.view[at + KOS]) highlight($(`${us}-kos`));
   }
+}
+
+const SKILL_MS = 2000, hiding = {};
+
+/** Names a hard clear beside its board for a while. Ordinary clears have no name. */
+function nameClear(id, clear) {
+  const rows = clear & 7;
+  const names = [
+    clear & AGAIN && "Back-to-back",
+    clear & SPIN ? `T-spin ${["", "single", "double", "triple", "triple"][rows]}` : rows === 4 && "Four lines",
+    clear & PERFECT && "Perfect clear",
+  ].filter(Boolean);
+  if (names.length === 0) return;
+  $(id).textContent = names.join("\n");
+  $(id).hidden = false;
+  clearTimeout(hiding[id]);
+  hiding[id] = setTimeout(() => { $(id).hidden = true; }, SKILL_MS);
 }
 
 function highlight(count) {
