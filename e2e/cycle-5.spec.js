@@ -149,6 +149,36 @@ test("the repeat delay and speed change how a held key moves", async ({ visit })
   expect(await travel()).toBeGreaterThanOrEqual(5);
 });
 
+/** How many next pieces are drawn in this list. Each has its own 104 pixels. */
+const nextShown = (page, id) => page.locator(id).evaluate((c) => {
+  const g = c.getContext("2d");
+  return Array.from({ length: Math.round(c.height / 104) }, (_, n) => g.getImageData(0, n * 104, c.width, 64).data.some((v) => v)).filter(Boolean).length;
+});
+
+test("each player chooses how many next pieces they see", async ({ visit }) => {
+  const { ada, bob } = await bothPlaying(visit);
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(5);
+  await settings(ada);
+  await ada.getByLabel("Next pieces to show").fill("1");
+  await expect(ada.locator("#next-count")).toHaveText("1");
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(1);
+  await shot(ada, "next-settings");
+  await done(ada);
+  await play(ada, "0:0 0:6");
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(1);
+  await shot(ada, "one-next-piece");
+  // Nothing changes for the friend, and the choice survives a refresh.
+  expect(await nextShown(bob, "#our-next")).toBe(5);
+  expect(await nextShown(bob, "#their-next")).toBe(1);
+  await ada.reload();
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(1);
+  await settings(ada);
+  await ada.getByLabel("Next pieces to show").fill("3");
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(3);
+  await ada.getByRole("button", { name: "Use the defaults" }).click();
+  await expect.poll(() => nextShown(ada, "#our-next")).toBe(5);
+});
+
 test("marks tell the pieces apart without color", async ({ visit }) => {
   const { ada } = await bothPlaying(visit);
   await play(ada, "0:0 0:3 0:6");
@@ -228,7 +258,7 @@ test("broken saved settings fall back to the defaults, one by one", async ({ vis
     await page.reload();
     await settings(page);
   };
-  for (const junk of ["{", "null", "7", '{"theme":"toString","keys":{"left":[]},"delay":"x","volume":1e9,"sound":"yes"}', '{"keys":{"left":"ab"}}']) {
+  for (const junk of ["{", "null", "7", '{"theme":"toString","keys":{"left":[]},"delay":"x","next":0,"volume":1e9,"sound":"yes"}', '{"keys":{"left":"ab"}}']) {
     await load(junk);
     await expect(page.getByLabel("Slate")).toBeChecked();
     await expect(page.getByRole("button", { name: "Move left: Left arrow" })).toBeVisible();

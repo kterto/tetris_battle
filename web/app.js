@@ -255,7 +255,7 @@ function show() {
   const ourTick = numbers.getUint32(4, true);
   let banner;
   if (started) {
-    paintSide(view, OURS, "our", 5);
+    paintSide(view, OURS, "our", settings.next);
     paintSide(view, THEIRS, "their", 1);
     banner = paintMatch(phase, view, ourTick);
   }

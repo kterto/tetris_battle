@@ -12,10 +12,10 @@ export const ACTIONS = [
   { name: "hold", label: "Hold", number: 7, keys: ["KeyC", "ShiftLeft", "ShiftRight"] },
 ];
 /** Delay and every are in ticks, 60 to a second. */
-export const LIMITS = { volume: [0, 100], delay: [4, 20], every: [1, 6] };
+export const LIMITS = { volume: [0, 100], delay: [4, 20], every: [1, 6], next: [1, 5] };
 
 const defaults = () => ({
-  theme: "slate", marks: false, sound: true, volume: 60, delay: 10, every: 2,
+  theme: "slate", marks: false, sound: true, volume: 60, delay: 10, every: 2, next: 5,
   keys: Object.fromEntries(ACTIONS.map((a) => [a.name, [...a.keys]])),
 });
 
