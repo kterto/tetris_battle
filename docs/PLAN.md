@@ -4,7 +4,7 @@ A two-player falling-block battle in the browser. One player creates a room, sen
 
 ## Status
 
-**Next action:** merge `cycle-6`, then the user puts the game online with `docs/DEPLOY.md` and gives the address. Then run the browser tests against it, and record the match with the friend.
+**Next action:** build Cycle 7 on `cycle-7`. Cycle 6 is merged but not yet online: the user follows `docs/DEPLOY.md` and gives the address, then run the browser tests against it and record the match with the friend.
 
 Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs the two-browser tests, `make prove` runs both. `make site SERVER=https://...` writes the page for Netlify. Run `npm ci` once first.
 
@@ -15,8 +15,8 @@ Commands: `make run` plays, `make check` runs the Blood checks, `make e2e` runs 
 | 3 | Attack the friend and score KOs | done |
 | 4 | Win a game, play again, and count the games won | done |
 | 5 | Enjoy it: theme, effects, sound, key settings | done |
-| 6 | Play a friend over the internet | ready to deploy, waiting for the user |
-| 7 | Use T-spins and back-to-backs | not started |
+| 6 | Play a friend over the internet | merged, waiting for the user to deploy |
+| 7 | Use T-spins and back-to-backs | in progress |
 | 8 | Survive a refresh or a dropped connection | not started |
 
 ## How to work on this plan
@@ -80,7 +80,7 @@ Attack values. Keep them in one table so they are easy to tune. "Measured" means
 | T-spin single, triple (Cycle 7) | 2, 6 | A |
 | Back-to-back four (Cycle 7) | 6 in total | measured seven times |
 | Back-to-back T-spin (Cycle 7) | +2, to match the four | A |
-| Perfect clear (Cycle 7) | 10 | A |
+| Perfect clear (Cycle 7) | 10 in total, whatever else the clear was; only the combo bonus is added | A |
 
 Default keys: left and right move, down soft drop, space hard drop, up or X rotate right, Z rotate left, C or Shift hold.
 
@@ -366,11 +366,25 @@ Story: I send my friend a real link and we play from different homes.
 
 Story: T-spins and back-to-backs hit harder, and the game names them.
 
+### Design
+
+- **T-spin.** The piece is a T, the last thing that moved it was a turn, and at least 3 of the 4 squares diagonal to its middle are taken. Walls, the floor, garbage and bombs count as taken. Any later move or fall cancels it; a hard drop that moves nothing does not.
+- **Weak T-spins count as ordinary clears.** These have a gap on the side the T points to. The exception is a turn that needed the last kick, which is how a T-spin triple gets in. (A)
+- **Rows.** Bomb rows and full rows are added together, as in every other attack. A T-spin that clears nothing sends nothing and gets no label.
+- **Back-to-back.** Fours and T-spin clears are hard clears. A hard clear right after another one sends 2 more. Pieces that clear nothing in between do not matter. An ordinary clear or a KO ends it. (KO: A)
+- **Perfect clear.** Not one square is left on the board after the clear.
+- **State.** `twist` (how the last turn got in, 0 when the piece moved since) and `hard` (the last clear was a hard one) decide attacks, so both go into the hash. `last_clear` is only for showing, like `gone`.
+- **Labels.** "T-spin single, double, triple", "Four lines" and "Perfect clear", with "Back-to-back" above when it applies. Shown for 2 seconds beside the board of the player who did it, on both screens, without covering any square.
+- **Server and page must be updated together**, because the hash changed.
+
+### Work, in order
+
 - [ ] Core: T-spin detection, including kicks and cases that must not count
 - [ ] Core: back-to-back and perfect clear, with their resets
 - [ ] Client: labels for each move on both screens
 
-Proof:
+### Proof
+
 - [ ] All shared proof items
 - [ ] A scripted T-spin double, the move in the reference video, sends 4 lines
 - [ ] The user confirms the attack values feel right, or changes them
